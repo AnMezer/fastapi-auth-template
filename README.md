@@ -53,3 +53,9 @@ uv run pytest
 запущенный Docker: поднимать `docker compose` перед тестами не требуется. Таблицы
 `fullauth_*` очищаются перед каждым тестом.
 
+
+## Линтер
+
+```bash
+uv run ruff check
+```

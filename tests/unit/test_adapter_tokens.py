@@ -109,7 +109,9 @@ async def test_prune_expired_refresh_tokens(
     await adapter.store_refresh_token(
         build_refresh_token_record(user.id, 'expired-digest', ttl=EXPIRED_TTL)
     )
-    await adapter.store_refresh_token(build_refresh_token_record(user.id, 'live-digest'))
+    await adapter.store_refresh_token(
+        build_refresh_token_record(user.id, 'live-digest')
+    )
 
     removed = await adapter.prune_expired_refresh_tokens()
 
@@ -123,7 +125,9 @@ async def test_list_user_sessions_returns_only_live_families(
 ) -> None:
     """В список сессий попадают только живые (не отозванные и не истёкшие)."""
     user = await user_factory(PRIMARY_USER)
-    await adapter.store_refresh_token(build_refresh_token_record(user.id, 'live-digest'))
+    await adapter.store_refresh_token(
+        build_refresh_token_record(user.id, 'live-digest')
+    )
     await adapter.store_refresh_token(
         build_refresh_token_record(
             user.id, 'revoked-digest', family_id=OTHER_FAMILY_ID, revoked=True

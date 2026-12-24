@@ -55,4 +55,4 @@ async def test_user_refresh_tokens_raise_on_lazy_load(
 
     assert fetched is not None
     with pytest.raises(InvalidRequestError, match="lazy='raise'"):
-        fetched.refresh_tokens
+        _ = fetched.refresh_tokens

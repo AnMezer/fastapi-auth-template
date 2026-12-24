@@ -22,7 +22,8 @@ class UserRole(UserRoleMixin, PreBase):
 
 
 class User(UserMixin, PreBase):
-    # UserMixin: id, email, hashed_password, is_active, is_verified, is_superuser, created_at
+    # UserMixin: id, email, hashed_password, is_active, is_verified,
+    # is_superuser, created_at
 
     roles: Mapped[list[Role]] = relationship(
         secondary='fullauth_user_roles', lazy='selectin'

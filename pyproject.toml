@@ -20,6 +20,7 @@ dev = [
     "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
     "testcontainers>=4.16.0",
 ]
 
@@ -31,3 +32,40 @@ asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "ignore:In-memory backends in use.*:UserWarning",
 ]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # isort
+    "B",     # flake8-bugbear
+    "UP",    # pyupgrade
+    "ANN",   # аннотации типов
+    "ASYNC", # ошибки работы с async
+    "S",     # bandit (безопасность)
+    "C4",    # comprehensions
+    "SIM",   # упрощение кода
+    "RET",   # лишние return
+    "PTH",   # pathlib вместо os.path
+    "DTZ",   # datetime без таймзоны
+    "T20",   # print в коде
+    "RUF",   # правила самого ruff
+]
+ignore = [
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"src/migrations/versions/*" = ["E501", "UP007", "UP035", "I001", "W291"]
