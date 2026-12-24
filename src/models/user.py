@@ -27,4 +27,6 @@ class User(UserMixin, PreBase):
     roles: Mapped[list[Role]] = relationship(
         secondary='fullauth_user_roles', lazy='selectin'
     )
-    refresh_tokens: Mapped[list[RefreshToken]] = relationship(lazy='noload')
+    refresh_tokens: Mapped[list[RefreshToken]] = relationship(
+        lazy='raise', passive_deletes=True
+    )
