@@ -41,3 +41,15 @@ uv run uvicorn src.main:app --reload --port 8001
 ```
 
 Документация API доступна по адресу: http://127.0.0.1:8001/docs
+
+## Тесты
+
+```bash
+uv run pytest
+```
+
+Тесты поднимают Postgres в Docker-контейнере автоматически (testcontainers, образ,
+как в `infra/docker-compose.yml`), поэтому нужен только
+запущенный Docker: поднимать `docker compose` перед тестами не требуется. Таблицы
+`fullauth_*` очищаются перед каждым тестом.
+
