@@ -1,6 +1,5 @@
 import logging
 import re
-from collections.abc import Iterator
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -14,21 +13,6 @@ from src.core.logging import (
     get_logger,
     log_context,
 )
-
-
-@pytest.fixture(autouse=True)
-def _restore_root_logger() -> Iterator[None]:
-    """Возвращает корневой логгер в исходное состояние после теста."""
-    root = logging.getLogger()
-    handlers = list(root.handlers)
-    level = root.level
-    yield
-    for handler in list(root.handlers):
-        root.removeHandler(handler)
-        handler.close()
-    for handler in handlers:
-        root.addHandler(handler)
-    root.setLevel(level)
 
 
 def _parse_line(line: str) -> dict[str, str]:
