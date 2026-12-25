@@ -11,6 +11,7 @@
 - uv
 - Docker / Docker Compose
 - PostgreSQL
+- Redis
 
 ## Требования
 - `uv`
