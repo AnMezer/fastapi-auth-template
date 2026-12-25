@@ -14,3 +14,6 @@ wheels/
 
 Docs/
 .env
+
+# Logs
+logs/

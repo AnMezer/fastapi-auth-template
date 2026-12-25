@@ -1,3 +1,6 @@
+from pathlib import Path
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +29,14 @@ class Settings(BaseSettings):
 
     #Настройки авторизации
     secret_key: str
+
+    # Настройки логирования
+    log_level: Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'
+    log_output: Literal['console', 'file', 'both'] = 'both'
+    log_file: Path = Path('logs/app.log')
+    # Ротация файла логов: 10 МБ на файл, 5 архивных копий.
+    log_max_bytes: int = 10 * 1024 * 1024
+    log_backup_count: int = 5
 
     model_config = SettingsConfigDict(
         env_file='infra/.env', extra='ignore', case_sensitive=False
