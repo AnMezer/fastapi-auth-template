@@ -11,7 +11,10 @@ from fastapi_fullauth.utils import create_superuser
 
 from src.core.config import settings
 from src.core.db import session_maker
+from src.core.logging import configure_logging
 from src.models.user import RefreshToken, Role, User, UserRole
+
+configure_logging()
 
 logger = logging.getLogger('uvicorn.error')
 
