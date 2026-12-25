@@ -12,6 +12,7 @@ from fastapi_fullauth.utils import create_superuser
 from src.core.config import settings
 from src.core.db import session_maker
 from src.core.logging import configure_logging
+from src.exceptions import register_exception_handlers
 from src.models.user import RefreshToken, Role, User, UserRole
 
 configure_logging()
@@ -50,5 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(lifespan=lifespan)
+
+register_exception_handlers(app)
 
 fullauth.init_app(app, include_routers=['auth'])

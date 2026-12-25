@@ -1,0 +1,133 @@
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+from fastapi_fullauth.exceptions import (
+    AccountLockedError,
+    AuthenticationError,
+    AuthorizationError,
+    FullAuthError,
+    InvalidPasswordError,
+    TokenError,
+    UserAlreadyExistsError,
+    UserNotFoundError,
+)
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from src.core.logging import get_logger
+from src.exceptions.base import APIError
+
+logger = get_logger(__name__)
+
+_INTERNAL_ERROR_MESSAGE = 'Внутренняя ошибка сервера'
+_CONFLICT_MESSAGE = 'Конфликт данных'
+
+
+def _request_fields(request: Request) -> dict[str, object]:
+    """Поля запроса для структурированного лога ошибки."""
+    return {'method': request.method, 'path': request.url.path}
+
+
+def _internal_error() -> APIError:
+    """Заготовка ошибки 500, чтобы не светить внутренние детали."""
+    return APIError(status.HTTP_500_INTERNAL_SERVER_ERROR, _INTERNAL_ERROR_MESSAGE)
+
+
+def _error_response(error: APIError) -> JSONResponse:
+    """Ответ с ошибкой в едином формате ``{"detail": ...}``."""
+    return JSONResponse(
+        status_code=error.status_code,
+        content={'detail': error.message},
+        headers=error.headers,
+    )
+
+
+def _fullauth_error(exc: FullAuthError) -> APIError:
+    """Переводит исключение fastapi_fullauth в APIError."""
+    if isinstance(exc, UserNotFoundError):
+        return APIError(status.HTTP_404_NOT_FOUND, 'Объект не найден')
+    if isinstance(exc, UserAlreadyExistsError):
+        return APIError(status.HTTP_409_CONFLICT, 'Пользователь уже существует')
+    if isinstance(exc, AuthenticationError | AccountLockedError | TokenError):
+        return APIError(
+            status.HTTP_401_UNAUTHORIZED,
+            'Требуется аутентификация',
+            {'WWW-Authenticate': 'Bearer'},
+        )
+    if isinstance(exc, AuthorizationError):
+        return APIError(status.HTTP_403_FORBIDDEN, 'Недостаточно прав')
+    if isinstance(exc, InvalidPasswordError):
+        return APIError(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+    return APIError(status.HTTP_400_BAD_REQUEST, 'Некорректный запрос')
+
+
+async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
+    """Доменная ошибка: 4xx — WARNING, 5xx — ERROR с трейсбэком."""
+    is_server_error = exc.status_code >= 500
+    log = logger.error if is_server_error else logger.warning
+    log(
+        exc.message,
+        extra={
+            'event': 'api.error',
+            'status': exc.status_code,
+            **_request_fields(request),
+        },
+        exc_info=exc if is_server_error else None,
+    )
+    return _error_response(exc)
+
+
+async def integrity_error_handler(
+    request: Request, exc: IntegrityError
+) -> JSONResponse:
+    """Нарушение целостности БД."""
+    logger.warning(
+        'Нарушение целостности данных',
+        extra={'event': 'db.integrity_error', **_request_fields(request)},
+    )
+    return _error_response(APIError(status.HTTP_409_CONFLICT, _CONFLICT_MESSAGE))
+
+
+async def sqlalchemy_error_handler(
+    request: Request, exc: SQLAlchemyError
+) -> JSONResponse:
+    """Ошибка БД → 500: трейсбэк в лог, клиенту — только заглушка."""
+    logger.error(
+        'Ошибка базы данных',
+        extra={'event': 'db.error', **_request_fields(request)},
+        exc_info=exc,
+    )
+    return _error_response(_internal_error())
+
+
+async def fullauth_error_handler(
+    request: Request, exc: FullAuthError
+) -> JSONResponse:
+    """Исключение fastapi_fullauth вне его роутеров."""
+    error = _fullauth_error(exc)
+    logger.warning(
+        str(exc),
+        extra={
+            'event': 'auth.error',
+            'status': error.status_code,
+            **_request_fields(request),
+        },
+    )
+    return _error_response(error)
+
+
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Непредвиденная ошибка → 500: трейсбэк в лог."""
+    logger.error(
+        'Непредвиденная ошибка',
+        extra={'event': 'app.unhandled_error', **_request_fields(request)},
+        exc_info=exc,
+    )
+    return _error_response(_internal_error())
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Регистрирует переводы исключений в HTTP-ответы и их логирование."""
+    app.add_exception_handler(APIError, api_error_handler)
+    app.add_exception_handler(IntegrityError, integrity_error_handler)
+    app.add_exception_handler(SQLAlchemyError, sqlalchemy_error_handler)
+    app.add_exception_handler(FullAuthError, fullauth_error_handler)
+    app.add_exception_handler(Exception, unhandled_error_handler)
