@@ -1,0 +1,145 @@
+import asyncio
+from collections.abc import AsyncIterator, Iterator
+
+import pytest
+from fastapi import FastAPI
+from fastapi_fullauth.adapters import SQLAlchemyAdapter
+from fastapi_fullauth.fullauth import FullAuth
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from testcontainers.community.postgres import PostgresContainer
+
+from src import main
+from src.core.base_model import PreBase
+from tests.factories import UserFactory, build_user_factory
+
+# Тот же образ Postgres, что и в infra/docker-compose.yml.
+POSTGRES_IMAGE = 'postgres:18.6-alpine3.24'
+TEST_DB_USER = 'test_user'
+TEST_DB_PASSWORD = 'test_password'
+TEST_DB_NAME = 'test_db'
+# Таблицы приложения: очищаются перед каждым тестом.
+APP_TABLES = (
+    'fullauth_user_roles',
+    'fullauth_roles',
+    'fullauth_refresh_tokens',
+    'fullauth_users',
+)
+
+
+async def _create_schema(database_url: str) -> None:
+    """Создаёт таблицы моделей в тестовой БД контейнера."""
+    schema_engine = create_async_engine(database_url)
+    async with schema_engine.begin() as connection:
+        await connection.run_sync(PreBase.metadata.create_all)
+    await schema_engine.dispose()
+
+
+@pytest.fixture(scope='session')
+def postgres_url() -> Iterator[str]:
+    """Поднимает тестовый Postgres в Docker-контейнере.
+
+    Контейнер стартует и останавливается автоматически (нужен только Docker),
+    поэтому поднимать infra/docker-compose.yml перед тестами не требуется.
+    """
+    with PostgresContainer(
+        image=POSTGRES_IMAGE,
+        username=TEST_DB_USER,
+        password=TEST_DB_PASSWORD,
+        dbname=TEST_DB_NAME,
+        driver='asyncpg',
+    ) as container:
+        database_url = container.get_connection_url()
+        asyncio.run(_create_schema(database_url))
+        yield database_url
+
+
+@pytest.fixture
+async def engine(postgres_url: str) -> AsyncIterator[AsyncEngine]:
+    """Движок на тестовой БД контейнера."""
+    test_engine = create_async_engine(postgres_url, pool_pre_ping=True)
+    yield test_engine
+    await test_engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+async def _clean_database(engine: AsyncEngine) -> AsyncIterator[None]:
+    """Очищает таблицы перед каждым тестом: тесты не зависят друг от друга."""
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(f'TRUNCATE TABLE {", ".join(APP_TABLES)} RESTART IDENTITY CASCADE')
+        )
+    yield
+
+
+@pytest.fixture
+def session_maker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    """Фабрика сессий."""
+    return async_sessionmaker(bind=engine, expire_on_commit=False)
+
+
+@pytest.fixture
+async def db_session(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    """Сессия для прямых проверок содержимого тестовой БД."""
+    async with session_maker() as session:
+        yield session
+
+
+@pytest.fixture
+def adapter(
+    monkeypatch: pytest.MonkeyPatch,
+    session_maker: async_sessionmaker[AsyncSession],
+) -> SQLAlchemyAdapter:
+    """Реальный адаптер, направленный на тестовую БД."""
+    monkeypatch.setattr(main.adapter, '_session_maker', session_maker)
+    return main.adapter
+
+
+class _NoopRateLimiter:
+    """Заглушка rate limiter'а."""
+
+    async def check(self, route_name: str, client_ip: str) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.fixture
+def fullauth(
+    monkeypatch: pytest.MonkeyPatch, adapter: SQLAlchemyAdapter
+) -> FullAuth:
+    """FullAuth; rate limit и lockout отключены в тестах."""
+    monkeypatch.setattr(main.fullauth, 'auth_rate_limiter', _NoopRateLimiter())
+    monkeypatch.setattr(main.fullauth, 'lockout', None)
+    return main.fullauth
+
+
+@pytest.fixture
+def app(adapter: SQLAlchemyAdapter, fullauth: FullAuth) -> FastAPI:
+    """Приложение FastAPI"""
+    return main.app
+
+
+@pytest.fixture
+def user_factory(adapter: SQLAlchemyAdapter) -> UserFactory:
+    """Фабрика пользователей."""
+    return build_user_factory(adapter)
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """HTTP-клиент поверх ASGI-приложения (lifespan не запускается)."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(
+        transport=transport, base_url='http://testserver'
+    ) as http_client:
+        yield http_client

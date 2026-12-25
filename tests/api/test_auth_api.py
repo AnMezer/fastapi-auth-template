@@ -1,0 +1,255 @@
+"""API-тесты аутентификации через FastAPI (HTTP-клиент поверх ASGI)."""
+
+import pytest
+from fastapi_fullauth.adapters import SQLAlchemyAdapter
+from fastapi_fullauth.core.crypto import averify_password
+from fastapi_fullauth.exceptions import TokenError
+from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src import main
+from src.models.user import User
+from tests.data.users import (
+    INVALID_EMAILS,
+    INVALID_PASSWORDS,
+    PRIMARY_USER,
+    UNKNOWN_EMAIL,
+    WRONG_PASSWORD,
+    UserData,
+)
+from tests.factories import UserFactory
+
+AUTH_PREFIX = '/api/v1/auth'
+
+
+async def _login_tokens(client: AsyncClient, data: UserData) -> dict[str, str]:
+    """Логинится через API и возвращает тело ответа с токенами."""
+    response = await client.post(
+        f'{AUTH_PREFIX}/login', json=data.as_payload()
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+async def test_register_accepts_new_user_and_hides_existence(
+    client: AsyncClient, adapter: SQLAlchemyAdapter
+) -> None:
+    """Антиэнумерация: регистрация отвечает 202 с общим сообщением."""
+    response = await client.post(
+        f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
+    )
+
+    assert response.status_code == 202
+    assert 'detail' in response.json()
+
+    stored = await adapter.get_user_by_email(PRIMARY_USER.email)
+    assert stored is not None
+    hashed_password = await adapter.get_hashed_password(stored.id)
+    assert hashed_password is not None
+    assert await averify_password(PRIMARY_USER.password, hashed_password)
+
+
+async def test_register_duplicate_email_returns_same_response(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Повторная регистрация не раскрывает, что email уже занят."""
+    first = await client.post(
+        f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
+    )
+    second = await client.post(
+        f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
+    )
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert second.json() == first.json()
+
+    users_count = await db_session.scalar(select(func.count()).select_from(User))
+    assert users_count == 1
+
+
+@pytest.mark.parametrize('email', INVALID_EMAILS)
+async def test_register_rejects_invalid_email(
+    client: AsyncClient, email: str
+) -> None:
+    """Некорректный email отклоняется валидацией (422)."""
+    response = await client.post(
+        f'{AUTH_PREFIX}/register',
+        json={'email': email, 'password': PRIMARY_USER.password},
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize('password', INVALID_PASSWORDS)
+async def test_register_rejects_short_password(
+    client: AsyncClient, password: str
+) -> None:
+    """Пароль короче минимальной длины отклоняется (422)."""
+    response = await client.post(
+        f'{AUTH_PREFIX}/register',
+        json={'email': PRIMARY_USER.email, 'password': password},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_login_returns_tokens_and_user(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Успешный логин возвращает пару токенов и данные пользователя."""
+    user = await user_factory(PRIMARY_USER)
+
+    response = await client.post(
+        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['token_type'] == 'bearer'
+    assert body['access_token']
+    assert body['refresh_token']
+    assert body['expires_in'] > 0
+    assert body['user']['id'] == str(user.id)
+    assert body['user']['email'] == PRIMARY_USER.email
+
+    payload = await main.fullauth.token_engine.decode_token(
+        body['access_token'], expected_type='access'
+    )
+    assert payload.sub == str(user.id)
+
+
+async def test_login_wrong_password_returns_401(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Неверный пароль возвращает 401 без подробностей."""
+    await user_factory(PRIMARY_USER)
+
+    response = await client.post(
+        f'{AUTH_PREFIX}/login',
+        json={'email': PRIMARY_USER.email, 'password': WRONG_PASSWORD},
+    )
+
+    assert response.status_code == 401
+    assert response.json()['detail'] == 'Could not validate credentials'
+
+
+async def test_login_unknown_email_returns_401(client: AsyncClient) -> None:
+    """Неизвестный email возвращает 401."""
+    response = await client.post(
+        f'{AUTH_PREFIX}/login',
+        json={'email': UNKNOWN_EMAIL, 'password': PRIMARY_USER.password},
+    )
+
+    assert response.status_code == 401
+
+
+async def test_login_inactive_user_returns_401(
+    client: AsyncClient, adapter: SQLAlchemyAdapter, user_factory: UserFactory
+) -> None:
+    """Деактивированный пользователь получает 401."""
+    user = await user_factory(PRIMARY_USER)
+    await adapter.update_user(user.id, {'is_active': False})
+
+    response = await client.post(
+        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
+    )
+
+    assert response.status_code == 401
+
+
+async def test_refresh_rotates_tokens(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Refresh выдаёт новую пару токенов."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+
+    response = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+
+    assert response.status_code == 200
+    rotated = response.json()
+    assert rotated['access_token'] != tokens['access_token']
+    assert rotated['refresh_token'] != tokens['refresh_token']
+
+
+async def test_refresh_reuse_revokes_session(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Повтор старого refresh-токена отзывает всю сессию (401 на оба токена)."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+    rotated_response = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert rotated_response.status_code == 200
+    rotated = rotated_response.json()
+
+    reuse = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert reuse.status_code == 401
+
+    after_reuse = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': rotated['refresh_token']}
+    )
+    assert after_reuse.status_code == 401
+
+
+async def test_refresh_without_token_returns_401(client: AsyncClient) -> None:
+    """Refresh без токена возвращает 401."""
+    response = await client.post(f'{AUTH_PREFIX}/refresh', json={})
+
+    assert response.status_code == 401
+
+
+async def test_logout_by_access_token_revokes_session(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Logout по access-токену завершает сессию и отзывает оба токена."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+
+    logout = await client.post(
+        f'{AUTH_PREFIX}/logout',
+        headers={'Authorization': f"Bearer {tokens['access_token']}"},
+    )
+    assert logout.status_code == 204
+
+    refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert refresh.status_code == 401
+
+    with pytest.raises(TokenError):
+        await main.fullauth.token_engine.decode_token(
+            tokens['access_token'], expected_type='access'
+        )
+
+
+async def test_logout_by_refresh_token_revokes_session(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Logout по одному refresh-токену завершает сессию."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+
+    logout = await client.post(
+        f'{AUTH_PREFIX}/logout', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert logout.status_code == 204
+
+    refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert refresh.status_code == 401
+
+
+async def test_logout_without_credentials_returns_401(client: AsyncClient) -> None:
+    """Logout без токенов возвращает 401."""
+    response = await client.post(f'{AUTH_PREFIX}/logout', json={})
+
+    assert response.status_code == 401
