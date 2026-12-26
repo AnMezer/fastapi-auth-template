@@ -3,6 +3,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,3 +77,29 @@ async def test_lifespan_skips_superuser_when_disabled(
 
     users_count = await db_session.scalar(select(func.count()).select_from(User))
     assert users_count == 0
+
+
+async def test_docs_are_enabled_by_default(app: FastAPI) -> None:
+    """По умолчанию Swagger UI, ReDoc и openapi.json включены."""
+    assert app.docs_url == '/docs'
+    assert app.redoc_url == '/redoc'
+    assert app.openapi_url == '/openapi.json'
+
+
+async def test_docs_are_disabled_by_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ENABLE_DOCS=false убирает /docs, /redoc и /openapi.json."""
+    monkeypatch.setattr(settings, 'enable_docs', False)
+
+    disabled_app = main.create_app()
+    transport = ASGITransport(app=disabled_app)
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        docs = await client.get('/docs')
+        redoc = await client.get('/redoc')
+        openapi = await client.get('/openapi.json')
+
+    assert disabled_app.docs_url is None
+    assert docs.status_code == 404
+    assert redoc.status_code == 404
+    assert openapi.status_code == 404

@@ -29,11 +29,17 @@ adapter = SQLAlchemyAdapter(
 
 
 def _auth_config() -> FullAuthConfig:
-    """Собирает конфиг FullAuth; при включённом Redis включает его бэкенды."""
+    """Собирает конфиг FullAuth: JWT issuer/audience и redis-бэкенды."""
     if not settings.redis_enabled:
-        return FullAuthConfig(SECRET_KEY=settings.secret_key)
+        return FullAuthConfig(
+            SECRET_KEY=settings.secret_key,
+            JWT_ISSUER=settings.jwt_issuer,
+            JWT_AUDIENCE=settings.jwt_audience,
+        )
     return FullAuthConfig(
         SECRET_KEY=settings.secret_key,
+        JWT_ISSUER=settings.jwt_issuer,
+        JWT_AUDIENCE=settings.jwt_audience,
         REDIS_URL=settings.redis_url,
         BLACKLIST_BACKEND='redis',
         LOCKOUT_BACKEND='redis',
@@ -64,8 +70,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await async_engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
+def create_app() -> FastAPI:
+    """Создаёт приложение FastAPI: docs по настройкам, хендлеры, роутеры."""
+    docs_enabled = settings.enable_docs
+    app = FastAPI(
+        lifespan=lifespan,
+        docs_url='/docs' if docs_enabled else None,
+        redoc_url='/redoc' if docs_enabled else None,
+        openapi_url='/openapi.json' if docs_enabled else None,
+    )
+    register_exception_handlers(app)
+    fullauth.init_app(app, include_routers=['auth'])
+    return app
 
-register_exception_handlers(app)
 
-fullauth.init_app(app, include_routers=['auth'])
+app = create_app()
