@@ -17,3 +17,6 @@ Docs/
 
 # Logs
 logs/
+
+# Local SQLite databases
+*.sqlite3

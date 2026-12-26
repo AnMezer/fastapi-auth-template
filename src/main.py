@@ -10,7 +10,7 @@ from fastapi_fullauth.fullauth import FullAuth
 from fastapi_fullauth.utils import create_superuser
 
 from src.core.config import settings
-from src.core.db import session_maker
+from src.core.db import async_engine, session_maker
 from src.core.logging import configure_logging
 from src.exceptions import register_exception_handlers
 from src.models.user import RefreshToken, Role, User, UserRole
@@ -27,9 +27,21 @@ adapter = SQLAlchemyAdapter(
     user_role_model=UserRole,
 )
 
-fullauth = FullAuth(
-    adapter=adapter, config=FullAuthConfig(SECRET_KEY=settings.secret_key)
-)
+
+def _auth_config() -> FullAuthConfig:
+    """Собирает конфиг FullAuth; при включённом Redis включает его бэкенды."""
+    if not settings.redis_enabled:
+        return FullAuthConfig(SECRET_KEY=settings.secret_key)
+    return FullAuthConfig(
+        SECRET_KEY=settings.secret_key,
+        REDIS_URL=settings.redis_url,
+        BLACKLIST_BACKEND='redis',
+        LOCKOUT_BACKEND='redis',
+        RATE_LIMIT_BACKEND='redis',
+    )
+
+
+fullauth = FullAuth(adapter=adapter, config=_auth_config())
 
 
 @asynccontextmanager
@@ -48,6 +60,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.exception(f'Failed to create superuser: {e}')
 
     yield
+
+    await async_engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)

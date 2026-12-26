@@ -1,0 +1,133 @@
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from pydantic import ValidationError
+
+from src import main
+from src.core.config import Settings, settings
+
+
+def _build(
+    *,
+    db_backend: Literal['postgres', 'sqlite'] = 'postgres',
+    sqlite_db_path: Path = Path('db.sqlite3'),
+    postgres_user: str = '',
+    postgres_password: str = '',
+    postgres_db: str = '',
+    postgres_server: str = 'localhost',
+    postgres_outer_port: int = 9001,
+    redis_enabled: bool = False,
+    redis_password: str = '',
+    redis_server: str = 'localhost',
+    redis_outer_port: int = 9002,
+) -> Settings:
+    """Создаёт Settings без чтения infra/.env (обязательные поля заданы явно)."""
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        db_backend=db_backend,
+        sqlite_db_path=sqlite_db_path,
+        postgres_user=postgres_user,
+        postgres_password=postgres_password,
+        postgres_db=postgres_db,
+        postgres_server=postgres_server,
+        postgres_outer_port=postgres_outer_port,
+        redis_enabled=redis_enabled,
+        redis_password=redis_password,
+        redis_server=redis_server,
+        redis_outer_port=redis_outer_port,
+        superuser_email='admin@example.com',
+        superuser_login='admin',
+        superuser_password='admin',
+        secret_key='secret-key-at-least-32-chars-long!!',
+    )
+
+
+def test_postgres_requires_credentials() -> None:
+    """DB_BACKEND=postgres без POSTGRES_USER/PASSWORD/DB не проходит валидацию."""
+    with pytest.raises(ValidationError, match='POSTGRES_USER'):
+        _build(db_backend='postgres')
+
+
+def test_postgres_builds_database_url() -> None:
+    """URL postgres собирается из POSTGRES_* и POSTGRES_OUTER_PORT."""
+    config = _build(
+        db_backend='postgres',
+        postgres_user='auth_user',
+        postgres_password='secret',
+        postgres_db='auth_db',
+    )
+
+    assert config.database_url == (
+        'postgresql+asyncpg://auth_user:secret@localhost:9001/auth_db'
+    )
+
+
+def test_database_url_quotes_credentials() -> None:
+    """Спецсимволы в пароле кодируются, чтобы URL оставался валидным."""
+    config = _build(
+        db_backend='postgres',
+        postgres_user='auth_user',
+        postgres_password='p@ss/word',
+        postgres_db='auth_db',
+    )
+
+    assert 'p%40ss%2Fword' in config.database_url
+
+
+def test_sqlite_builds_database_url(tmp_path: Path) -> None:
+    """DB_BACKEND=sqlite строит DATABASE_URL из SQLITE_DB_PATH."""
+    db_path = tmp_path / 'app.sqlite3'
+
+    config = _build(db_backend='sqlite', sqlite_db_path=db_path)
+
+    assert config.database_url == f'sqlite+aiosqlite:///{db_path.resolve()}'
+
+
+def test_redis_disabled_gives_no_url() -> None:
+    """REDIS_ENABLED=false: redis_url не вычисляется."""
+    config = _build(db_backend='sqlite')
+
+    assert config.redis_enabled is False
+    assert config.redis_url is None
+
+
+def test_redis_enabled_builds_url() -> None:
+    """REDIS_ENABLED=true: URL собирается из REDIS_* и REDIS_OUTER_PORT."""
+    config = _build(
+        db_backend='sqlite',
+        redis_enabled=True,
+        redis_password='secret',
+    )
+
+    assert config.redis_url == 'redis://default:secret@localhost:9002/0'
+
+
+def test_redis_enabled_requires_password() -> None:
+    """REDIS_ENABLED=true без REDIS_PASSWORD не проходит валидацию."""
+    with pytest.raises(ValidationError, match='REDIS_PASSWORD'):
+        _build(db_backend='sqlite', redis_enabled=True)
+
+
+def test_auth_config_enables_redis_backends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При REDIS_ENABLED=true конфиг FullAuth получает redis-бэкенды."""
+    monkeypatch.setattr(settings, 'redis_enabled', True)
+    monkeypatch.setattr(settings, 'redis_password', 'secret')
+
+    config = main._auth_config()
+
+    assert config.REDIS_URL == 'redis://default:secret@localhost:9002/0'
+    assert config.BLACKLIST_BACKEND == 'redis'
+    assert config.LOCKOUT_BACKEND == 'redis'
+    assert config.RATE_LIMIT_BACKEND == 'redis'
+
+
+def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При REDIS_ENABLED=false остаются in-memory бэкенды по умолчанию."""
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+
+    config = main._auth_config()
+
+    assert config.BLACKLIST_BACKEND == 'memory'
+    assert config.LOCKOUT_BACKEND == 'memory'
+    assert config.RATE_LIMIT_BACKEND == 'memory'

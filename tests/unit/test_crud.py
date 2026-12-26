@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel
-from sqlalchemy import ForeignKey, String, text
+from sqlalchemy import ForeignKey, String, delete, text
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -74,11 +74,15 @@ class _ItemWithNotesCRUD(CRUDBase[_Item, _ItemCreate, _ItemUpdate]):
 async def _clean_test_tables(engine: AsyncEngine) -> AsyncIterator[None]:
     """Очищает таблицы тестовых моделей перед каждым тестом."""
     async with engine.begin() as connection:
-        await connection.execute(
-            text(
-                'TRUNCATE TABLE test_notes, test_items RESTART IDENTITY CASCADE'
+        if engine.dialect.name == 'sqlite':
+            await connection.execute(delete(_Note))
+            await connection.execute(delete(_Item))
+        else:
+            await connection.execute(
+                text(
+                    'TRUNCATE TABLE test_notes, test_items RESTART IDENTITY CASCADE'
+                )
             )
-        )
     yield
 
 

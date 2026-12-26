@@ -1,12 +1,41 @@
 import re
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Uuid
+from sqlalchemy import DateTime, TypeDecorator, Uuid
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from uuid_utils import uuid7
 
 _SNAKE_FIRST = re.compile(r'(.)([A-Z][a-z]+)')
 _SNAKE_SECOND = re.compile(r'([a-z0-9])([A-Z])')
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """datetime с таймзоной UTC: SQLite отдаёт naive-значения, приводим к aware."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        """Переводит значение в UTC перед записью в БД."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+    def process_result_value(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        """Возвращает значение из БД как aware: naive считаем UTC."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 def _table_name(class_name: str) -> str:
@@ -21,7 +50,10 @@ def _table_name(class_name: str) -> str:
 
 
 class PreBase(DeclarativeBase):
-    """Базовый класс для всех моделей."""
+    """Базовый класс для всех моделей; datetime-поля получают UTCDateTime (UTC)."""
+
+    # SQLAlchemy читает карту типов как обычный class attribute.
+    type_annotation_map = {datetime: UTCDateTime}  # noqa: RUF012
 
 
 class Base(PreBase):
