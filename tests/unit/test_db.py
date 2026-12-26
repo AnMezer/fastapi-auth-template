@@ -26,7 +26,11 @@ def _patch_db_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> 
 def test_postgres_engine_applies_pool_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Для postgres движок получает pool-настройки из Settings."""
+    """Проводка: каждое поле Settings уходит в свой аргумент пула.
+
+    Значения отличны от дефолтов SQLAlchemy (5/10/-1/30), иначе не отличить
+    «параметр передан» от «сработал дефолт».
+    """
     _patch_db_settings(
         monkeypatch,
         db_backend='postgres',
@@ -50,7 +54,7 @@ def test_postgres_engine_applies_pool_settings(
 async def test_sqlite_engine_ignores_pool_settings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Для sqlite pool-опции не применяются: остаются дефолты SQLAlchemy."""
+    """Проводка: для sqlite pool-опции не передаются, остаются дефолты SQLAlchemy."""
     db_path = tmp_path / 'pool.sqlite3'
     _patch_db_settings(
         monkeypatch,
@@ -70,7 +74,7 @@ async def test_sqlite_engine_ignores_pool_settings(
 
 
 def test_real_engine_pool_matches_settings() -> None:
-    """Движок приложения использует pool-настройки из текущих Settings."""
+    """Движок приложения (postgres) использует все pool-настройки из Settings."""
     if settings.db_backend != 'postgres':
         pytest.skip('pool-настройки применяются только к postgres')
 
@@ -78,3 +82,20 @@ def test_real_engine_pool_matches_settings() -> None:
 
     assert isinstance(pool, QueuePool)
     assert pool.size() == settings.db_pool_size
+    assert getattr(pool, '_max_overflow', None) == settings.db_max_overflow
+    assert getattr(pool, '_recycle', None) == settings.db_pool_recycle
+    assert getattr(pool, '_timeout', None) == settings.db_pool_timeout
+
+
+def test_real_engine_pool_uses_sqlalchemy_defaults() -> None:
+    """Движок приложения (sqlite): дефолты SQLAlchemy, DB_POOL_* не применены."""
+    if settings.db_backend != 'sqlite':
+        pytest.skip('sqlite-режим не активен')
+
+    pool = db.async_engine.pool
+
+    assert isinstance(pool, QueuePool)
+    assert pool.size() == 5
+    assert getattr(pool, '_max_overflow', None) == 10
+    assert getattr(pool, '_recycle', None) == -1
+    assert getattr(pool, '_timeout', None) == 30

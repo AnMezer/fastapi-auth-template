@@ -81,11 +81,17 @@ async def test_lifespan_skips_superuser_when_disabled(
     assert users_count == 0
 
 
-async def test_docs_are_enabled_by_default(app: FastAPI) -> None:
-    """По умолчанию Swagger UI, ReDoc и openapi.json включены."""
-    assert app.docs_url == '/docs'
-    assert app.redoc_url == '/redoc'
-    assert app.openapi_url == '/openapi.json'
+async def test_docs_are_enabled_by_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ENABLE_DOCS=True: Swagger UI, ReDoc и openapi.json включены."""
+    monkeypatch.setattr(settings, 'enable_docs', True)
+
+    enabled_app = main.create_app()
+
+    assert enabled_app.docs_url == '/docs'
+    assert enabled_app.redoc_url == '/redoc'
+    assert enabled_app.openapi_url == '/openapi.json'
 
 
 async def test_docs_are_disabled_by_setting(
