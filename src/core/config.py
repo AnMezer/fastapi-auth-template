@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     title: str = 'Default title'
     version: str = '0.1.0'
     description: str = 'Auth template for FastAPI projects'
+    # Документация API: /docs, /redoc, /openapi.json
+    enable_docs: bool = True
 
     #Настройки суперюзера
     create_superuser: bool = False
@@ -40,6 +42,8 @@ class Settings(BaseSettings):
 
     #Настройки авторизации
     secret_key: str
+    jwt_issuer: str
+    jwt_audience: str
 
     # Настройки логирования
     log_level: Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'

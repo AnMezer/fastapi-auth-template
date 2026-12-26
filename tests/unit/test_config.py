@@ -21,6 +21,7 @@ def _build(
     redis_password: str = '',
     redis_server: str = 'localhost',
     redis_outer_port: int = 9002,
+    enable_docs: bool = True,
 ) -> Settings:
     """Создаёт Settings без чтения infra/.env (обязательные поля заданы явно)."""
     return Settings(
@@ -36,10 +37,13 @@ def _build(
         redis_password=redis_password,
         redis_server=redis_server,
         redis_outer_port=redis_outer_port,
+        enable_docs=enable_docs,
         superuser_email='admin@example.com',
         superuser_login='admin',
         superuser_password='admin',
         secret_key='secret-key-at-least-32-chars-long!!',
+        jwt_issuer='test-issuer',
+        jwt_audience='test-audience',
     )
 
 
@@ -131,3 +135,14 @@ def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> N
     assert config.BLACKLIST_BACKEND == 'memory'
     assert config.LOCKOUT_BACKEND == 'memory'
     assert config.RATE_LIMIT_BACKEND == 'memory'
+
+
+def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    """issuer и audience из Settings попадают в конфиг FullAuth."""
+    monkeypatch.setattr(settings, 'jwt_issuer', 'my-issuer')
+    monkeypatch.setattr(settings, 'jwt_audience', 'my-audience')
+
+    config = main._auth_config()
+
+    assert config.JWT_ISSUER == 'my-issuer'
+    assert config.JWT_AUDIENCE == 'my-audience'
