@@ -9,6 +9,7 @@ from fastapi_fullauth.exceptions import UserAlreadyExistsError
 from fastapi_fullauth.fullauth import FullAuth
 from fastapi_fullauth.utils import create_superuser
 
+from src.api.endpoints.system import router as system_router
 from src.core.config import settings
 from src.core.db import async_engine, session_maker
 from src.core.logging import configure_logging
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     fullauth.init_app(app, include_routers=['auth'])
+    app.include_router(system_router)
     return app
 
 
