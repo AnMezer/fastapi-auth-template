@@ -1,6 +1,8 @@
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
+from urllib.parse import quote
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,13 +21,22 @@ class Settings(BaseSettings):
     superuser_password: str
 
 
-    # Настройки подключения к БД
-    postgres_user: str
-    postgres_password: str
-    postgres_db: str
-    postgres_server: str
-    postgres_outer_port: int
-    database_url: str
+    # Выбор БД: postgres (параметры POSTGRES_*) или sqlite (файл SQLITE_DB_PATH)
+    db_backend: Literal['postgres', 'sqlite'] = 'postgres'
+    sqlite_db_path: Path = Path('db.sqlite3')
+
+    # PostgreSQL: нужны при DB_BACKEND=postgres
+    postgres_server: str = 'localhost'
+    postgres_outer_port: int = 5432
+    postgres_user: str = ''
+    postgres_password: str = ''
+    postgres_db: str = ''
+
+    # Redis-бэкенды fastapi_fullauth: blacklist, lockout, rate-limit
+    redis_enabled: bool = False
+    redis_server: str = 'localhost'
+    redis_outer_port: int = 6379
+    redis_password: str = ''
 
     #Настройки авторизации
     secret_key: str
@@ -42,4 +53,44 @@ class Settings(BaseSettings):
         env_file='infra/.env', extra='ignore', case_sensitive=False
     )
 
-settings = Settings()  # type: ignore[call-arg]
+    @model_validator(mode='after')
+    def _check_backend_settings(self) -> Self:
+        """Проверяет параметры postgres и Redis, когда эти backend'ы включены."""
+        if self.db_backend == 'postgres':
+            required = {
+                'POSTGRES_USER': self.postgres_user,
+                'POSTGRES_PASSWORD': self.postgres_password,
+                'POSTGRES_DB': self.postgres_db,
+            }
+            missing = [name for name, value in required.items() if not value]
+            if missing:
+                raise ValueError(
+                    f'При DB_BACKEND=postgres не заданы: {", ".join(missing)}'
+                )
+        if self.redis_enabled and not self.redis_password:
+            raise ValueError('REDIS_PASSWORD обязателен при REDIS_ENABLED=true')
+        return self
+
+    @property
+    def database_url(self) -> str:
+        """URL БД: вычисляется из DB_BACKEND и параметров postgres или sqlite."""
+        if self.db_backend == 'sqlite':
+            return f'sqlite+aiosqlite:///{self.sqlite_db_path.resolve()}'
+        return (
+            f'postgresql+asyncpg://{quote(self.postgres_user, safe="")}:'
+            f'{quote(self.postgres_password, safe="")}@{self.postgres_server}:'
+            f'{self.postgres_outer_port}/{self.postgres_db}'
+        )
+
+    @property
+    def redis_url(self) -> str | None:
+        """URL Redis при включённых redis-бэкендах, иначе None."""
+        if not self.redis_enabled:
+            return None
+        return (
+            f'redis://default:{quote(self.redis_password, safe="")}'
+            f'@{self.redis_server}:{self.redis_outer_port}/0'
+        )
+
+
+settings = Settings()  # type: ignore[call-arg]  # поля приходят из env

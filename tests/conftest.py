@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 from fastapi import FastAPI
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
+from fastapi_fullauth.core.tokens import create_blacklist
 from fastapi_fullauth.fullauth import FullAuth
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -18,6 +19,8 @@ from testcontainers.community.postgres import PostgresContainer
 
 from src import main
 from src.core.base_model import PreBase
+from src.core.config import settings
+from src.core.db import enable_sqlite_foreign_keys
 from tests.factories import UserFactory, build_user_factory
 
 # Тот же образ Postgres, что и в infra/docker-compose.yml.
@@ -58,12 +61,19 @@ async def _create_schema(database_url: str) -> None:
 
 
 @pytest.fixture(scope='session')
-def postgres_url() -> Iterator[str]:
-    """Поднимает тестовый Postgres в Docker-контейнере.
+def test_db_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Тестовая БД по DB_BACKEND: Postgres в контейнере или файл SQLite.
 
-    Контейнер стартует и останавливается автоматически (нужен только Docker),
-    поэтому поднимать infra/docker-compose.yml перед тестами не требуется.
+    Для postgres контейнер стартует и останавливается автоматически (нужен Docker).
+    Для sqlite Docker не нужен: база создаётся во временной папке.
     """
+    if settings.db_backend == 'sqlite':
+        db_path = tmp_path_factory.mktemp('sqlite') / 'test.sqlite3'
+        database_url = f'sqlite+aiosqlite:///{db_path}'
+        asyncio.run(_create_schema(database_url))
+        yield database_url
+        return
+
     with PostgresContainer(
         image=POSTGRES_IMAGE,
         username=TEST_DB_USER,
@@ -77,9 +87,11 @@ def postgres_url() -> Iterator[str]:
 
 
 @pytest.fixture
-async def engine(postgres_url: str) -> AsyncIterator[AsyncEngine]:
-    """Движок на тестовой БД контейнера."""
-    test_engine = create_async_engine(postgres_url, pool_pre_ping=True)
+async def engine(test_db_url: str) -> AsyncIterator[AsyncEngine]:
+    """Движок на тестовой БД."""
+    test_engine = create_async_engine(test_db_url, pool_pre_ping=True)
+    if settings.db_backend == 'sqlite':
+        enable_sqlite_foreign_keys(test_engine)
     yield test_engine
     await test_engine.dispose()
 
@@ -88,9 +100,15 @@ async def engine(postgres_url: str) -> AsyncIterator[AsyncEngine]:
 async def _clean_database(engine: AsyncEngine) -> AsyncIterator[None]:
     """Очищает таблицы перед каждым тестом: тесты не зависят друг от друга."""
     async with engine.begin() as connection:
-        await connection.execute(
-            text(f'TRUNCATE TABLE {", ".join(APP_TABLES)} RESTART IDENTITY CASCADE')
-        )
+        if engine.dialect.name == 'sqlite':
+            for table_name in APP_TABLES:
+                await connection.execute(
+                    PreBase.metadata.tables[table_name].delete()
+                )
+        else:
+            await connection.execute(
+                text(f'TRUNCATE TABLE {", ".join(APP_TABLES)} RESTART IDENTITY CASCADE')
+            )
     yield
 
 
@@ -133,9 +151,15 @@ class _NoopRateLimiter:
 def fullauth(
     monkeypatch: pytest.MonkeyPatch, adapter: SQLAlchemyAdapter
 ) -> FullAuth:
-    """FullAuth; rate limit и lockout отключены в тестах."""
+    """FullAuth для тестов: rate limit, lockout и blacklist в памяти, без Redis."""
     monkeypatch.setattr(main.fullauth, 'auth_rate_limiter', _NoopRateLimiter())
     monkeypatch.setattr(main.fullauth, 'lockout', None)
+    memory_config = main.fullauth.config.model_copy(
+        update={'BLACKLIST_BACKEND': 'memory'}
+    )
+    monkeypatch.setattr(
+        main.fullauth.token_engine, 'blacklist', create_blacklist(memory_config)
+    )
     return main.fullauth
 
 
