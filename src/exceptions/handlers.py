@@ -126,8 +126,18 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Регистрирует переводы исключений в HTTP-ответы и их логирование."""
-    app.add_exception_handler(APIError, api_error_handler)
-    app.add_exception_handler(IntegrityError, integrity_error_handler)
-    app.add_exception_handler(SQLAlchemyError, sqlalchemy_error_handler)
-    app.add_exception_handler(FullAuthError, fullauth_error_handler)
+    # Starlette типизирует handler как (Request, Exception), а у нас узкий тип
+    # исключения: безопасно, handler вызывается только для своего класса.
+    app.add_exception_handler(
+        APIError, api_error_handler  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        IntegrityError, integrity_error_handler  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        SQLAlchemyError, sqlalchemy_error_handler  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        FullAuthError, fullauth_error_handler  # type: ignore[arg-type]
+    )
     app.add_exception_handler(Exception, unhandled_error_handler)
