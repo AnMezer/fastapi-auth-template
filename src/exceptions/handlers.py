@@ -10,7 +10,12 @@ from fastapi_fullauth.exceptions import (
     UserAlreadyExistsError,
     UserNotFoundError,
 )
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from src.core.logging import get_logger
 from src.exceptions.base import APIError
@@ -19,6 +24,7 @@ logger = get_logger(__name__)
 
 _INTERNAL_ERROR_MESSAGE = 'Внутренняя ошибка сервера'
 _CONFLICT_MESSAGE = 'Конфликт данных'
+_UNAVAILABLE_MESSAGE = 'Сервис временно недоступен'
 
 
 def _request_fields(request: Request) -> dict[str, object]:
@@ -86,6 +92,20 @@ async def integrity_error_handler(
     return _error_response(APIError(status.HTTP_409_CONFLICT, _CONFLICT_MESSAGE))
 
 
+async def db_unavailable_handler(
+    request: Request, exc: OperationalError | InterfaceError
+) -> JSONResponse:
+    """БД недоступна (обрыв соединения, отказ) → 503: клиенту без деталей."""
+    logger.error(
+        'База данных недоступна',
+        extra={'event': 'db.unavailable', **_request_fields(request)},
+        exc_info=exc,
+    )
+    return _error_response(
+        APIError(status.HTTP_503_SERVICE_UNAVAILABLE, _UNAVAILABLE_MESSAGE)
+    )
+
+
 async def sqlalchemy_error_handler(
     request: Request, exc: SQLAlchemyError
 ) -> JSONResponse:
@@ -131,6 +151,12 @@ def register_exception_handlers(app: FastAPI) -> None:
     )
     app.add_exception_handler(
         IntegrityError, integrity_error_handler  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        OperationalError, db_unavailable_handler  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        InterfaceError, db_unavailable_handler  # type: ignore[arg-type]
     )
     app.add_exception_handler(
         SQLAlchemyError, sqlalchemy_error_handler  # type: ignore[arg-type]

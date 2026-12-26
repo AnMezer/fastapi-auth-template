@@ -8,7 +8,12 @@ from fastapi_fullauth.exceptions import (
     UserNotFoundError,
 )
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+)
 
 from src.core.logging import configure_logging
 from src.exceptions import APIError, register_exception_handlers
@@ -25,6 +30,8 @@ class _DemoNotFoundError(APIError):
 _ERRORS: dict[str, Exception] = {
     'api_not_found': _DemoNotFoundError(),
     'integrity': IntegrityError('INSERT INTO t', {}, Exception('duplicate key')),
+    'operational': OperationalError('SELECT 1', {}, Exception('connection refused')),
+    'interface': InterfaceError('SELECT 1', {}, Exception('connection closed')),
     'db': SQLAlchemyError('boom'),
     'unhandled': RuntimeError('boom'),
     'auth_not_found': UserNotFoundError('no such user'),
@@ -98,6 +105,26 @@ async def test_sqlalchemy_error_is_generic_500(client: AsyncClient) -> None:
     assert 'boom' not in response.text
 
 
+async def test_operational_error_is_503_without_db_details(
+    client: AsyncClient,
+) -> None:
+    """OperationalError → 503, SQL и текст ошибки клиенту не утекают."""
+    response = await client.get('/errors/operational')
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Сервис временно недоступен'}
+    assert 'connection refused' not in response.text
+    assert 'SELECT 1' not in response.text
+
+
+async def test_interface_error_is_503(client: AsyncClient) -> None:
+    """InterfaceError (порванное соединение) → 503 без деталей."""
+    response = await client.get('/errors/interface')
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Сервис временно недоступен'}
+
+
 async def test_unhandled_error_is_generic_500(client: AsyncClient) -> None:
     """Непредвиденное исключение → 500 с заглушкой."""
     response = await client.get('/errors/unhandled')
@@ -138,3 +165,17 @@ async def test_errors_are_logged_with_events(
     assert any('WARNING' in line and 'auth.error' in line for line in lines)
     assert 'Traceback (most recent call last)' in output
     assert 'SQLAlchemyError: boom' in output
+
+
+async def test_db_unavailable_is_logged_with_event(
+    capsys: pytest.CaptureFixture[str], client: AsyncClient
+) -> None:
+    """Недоступная БД пишется как ERROR с событием db.unavailable."""
+    configure_logging(level='INFO', output='console')
+
+    await client.get('/errors/operational')
+
+    output = capsys.readouterr().out
+    assert 'ERROR' in output
+    assert 'db.unavailable' in output
+    assert 'Traceback (most recent call last)' in output
