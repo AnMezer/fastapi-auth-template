@@ -42,4 +42,4 @@ class Settings(BaseSettings):
         env_file='infra/.env', extra='ignore', case_sensitive=False
     )
 
-settings = Settings()
+settings = Settings()  # type: ignore[call-arg]
