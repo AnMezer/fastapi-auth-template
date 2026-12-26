@@ -29,9 +29,21 @@ def enable_sqlite_foreign_keys(engine: AsyncEngine) -> None:
         cursor.close()
 
 
-async_engine = create_async_engine(
-    url=settings.database_url, pool_pre_ping=True
-)
+def _create_engine() -> AsyncEngine:
+    """Создаёт движок: postgres с настройками пула, sqlite с дефолтами SQLAlchemy."""
+    if settings.db_backend == 'postgres':
+        return create_async_engine(
+            url=settings.database_url,
+            pool_pre_ping=True,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_recycle=settings.db_pool_recycle,
+            pool_timeout=settings.db_pool_timeout,
+        )
+    return create_async_engine(url=settings.database_url, pool_pre_ping=True)
+
+
+async_engine = _create_engine()
 
 if settings.db_backend == 'sqlite':
     enable_sqlite_foreign_keys(async_engine)

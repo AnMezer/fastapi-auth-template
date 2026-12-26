@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     postgres_password: str = ''
     postgres_db: str = ''
 
+    # Пул соединений SQLAlchemy (применяется только при DB_BACKEND=postgres)
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_recycle: int = 1800
+    db_pool_timeout: int = 30
+
     # Redis-бэкенды fastapi_fullauth: blacklist, lockout, rate-limit
     redis_enabled: bool = False
     redis_server: str = 'localhost'

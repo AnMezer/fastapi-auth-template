@@ -1,5 +1,7 @@
 """Тесты сборки приложения: маршруты и lifespan (создание суперпользователя)."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import FastAPI
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
@@ -103,3 +105,30 @@ async def test_docs_are_disabled_by_setting(
     assert docs.status_code == 404
     assert redoc.status_code == 404
     assert openapi.status_code == 404
+
+
+async def test_lifespan_disposes_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При выходе из lifespan пул соединений закрывается."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_engine = AsyncMock()
+    monkeypatch.setattr(main, 'async_engine', fake_engine)
+
+    async with main.lifespan(main.app):
+        pass
+
+    fake_engine.dispose.assert_awaited_once()
+
+
+async def test_lifespan_disposes_engine_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """dispose вызывается даже при исключении внутри lifespan."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_engine = AsyncMock()
+    monkeypatch.setattr(main, 'async_engine', fake_engine)
+
+    with pytest.raises(RuntimeError):
+        async with main.lifespan(main.app):
+            raise RuntimeError('boom')
+
+    fake_engine.dispose.assert_awaited_once()
