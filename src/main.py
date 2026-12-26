@@ -65,9 +65,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as e:
             logger.exception(f'Failed to create superuser: {e}')
 
-    yield
-
-    await async_engine.dispose()
+    try:
+        yield
+    finally:
+        await async_engine.dispose()
 
 
 def create_app() -> FastAPI:

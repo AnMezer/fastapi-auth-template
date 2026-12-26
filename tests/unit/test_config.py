@@ -21,7 +21,6 @@ def _build(
     redis_password: str = '',
     redis_server: str = 'localhost',
     redis_outer_port: int = 9002,
-    enable_docs: bool = True,
 ) -> Settings:
     """Создаёт Settings без чтения infra/.env (обязательные поля заданы явно)."""
     return Settings(
@@ -37,7 +36,6 @@ def _build(
         redis_password=redis_password,
         redis_server=redis_server,
         redis_outer_port=redis_outer_port,
-        enable_docs=enable_docs,
         superuser_email='admin@example.com',
         superuser_login='admin',
         superuser_password='admin',
@@ -117,6 +115,8 @@ def test_auth_config_enables_redis_backends(monkeypatch: pytest.MonkeyPatch) -> 
     """При REDIS_ENABLED=true конфиг FullAuth получает redis-бэкенды."""
     monkeypatch.setattr(settings, 'redis_enabled', True)
     monkeypatch.setattr(settings, 'redis_password', 'secret')
+    monkeypatch.setattr(settings, 'redis_server', 'localhost')
+    monkeypatch.setattr(settings, 'redis_outer_port', 9002)
 
     config = main._auth_config()
 
@@ -137,6 +137,47 @@ def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> N
     assert config.RATE_LIMIT_BACKEND == 'memory'
 
 
+def test_db_pool_defaults() -> None:
+    """Дефолты пула: size 5, overflow 10, recycle 1800с, timeout 30с."""
+    config = _build(db_backend='sqlite')
+
+    assert config.db_pool_size == 5
+    assert config.db_max_overflow == 10
+    assert config.db_pool_recycle == 1800
+    assert config.db_pool_timeout == 30
+
+
+def test_logging_defaults() -> None:
+    """Дефолты логирования: INFO, both, logs/app.log, 10 МБ, 5 файлов."""
+    config = _build(db_backend='sqlite')
+
+    assert config.log_level == 'INFO'
+    assert config.log_output == 'both'
+    assert config.log_file == Path('logs/app.log')
+    assert config.log_max_bytes == 10 * 1024 * 1024
+    assert config.log_backup_count == 5
+
+
+def test_enable_docs_default_is_true() -> None:
+    """ENABLE_DOCS по умолчанию включён."""
+    assert _build(db_backend='sqlite').enable_docs is True
+
+
+def test_db_pool_settings_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ключи DB_POOL_* из окружения попадают в поля Settings."""
+    monkeypatch.setenv('DB_POOL_SIZE', '7')
+    monkeypatch.setenv('DB_MAX_OVERFLOW', '3')
+    monkeypatch.setenv('DB_POOL_RECYCLE', '600')
+    monkeypatch.setenv('DB_POOL_TIMEOUT', '15')
+
+    config = _build(db_backend='sqlite')
+
+    assert config.db_pool_size == 7
+    assert config.db_max_overflow == 3
+    assert config.db_pool_recycle == 600
+    assert config.db_pool_timeout == 15
+
+
 def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
     """issuer и audience из Settings попадают в конфиг FullAuth."""
     monkeypatch.setattr(settings, 'jwt_issuer', 'my-issuer')
@@ -146,3 +187,23 @@ def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert config.JWT_ISSUER == 'my-issuer'
     assert config.JWT_AUDIENCE == 'my-audience'
+
+
+def test_real_auth_config_matches_settings() -> None:
+    """Реальный конфиг FullAuth в приложении совпадает с текущими Settings."""
+    config = main.fullauth.config
+    expected_backend = 'redis' if settings.redis_enabled else 'memory'
+
+    issuer = config.JWT_ISSUER
+    audience = config.JWT_AUDIENCE
+    blacklist = config.BLACKLIST_BACKEND
+    lockout = config.LOCKOUT_BACKEND
+    rate_limit = config.RATE_LIMIT_BACKEND
+    redis_url = config.REDIS_URL
+
+    assert issuer == settings.jwt_issuer
+    assert audience == settings.jwt_audience
+    assert blacklist == expected_backend
+    assert lockout == expected_backend
+    assert rate_limit == expected_backend
+    assert redis_url == settings.redis_url

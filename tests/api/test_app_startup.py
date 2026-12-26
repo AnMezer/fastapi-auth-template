@@ -1,5 +1,7 @@
 """Тесты сборки приложения: маршруты и lifespan (создание суперпользователя)."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import FastAPI
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
@@ -79,11 +81,17 @@ async def test_lifespan_skips_superuser_when_disabled(
     assert users_count == 0
 
 
-async def test_docs_are_enabled_by_default(app: FastAPI) -> None:
-    """По умолчанию Swagger UI, ReDoc и openapi.json включены."""
-    assert app.docs_url == '/docs'
-    assert app.redoc_url == '/redoc'
-    assert app.openapi_url == '/openapi.json'
+async def test_docs_are_enabled_by_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ENABLE_DOCS=True: Swagger UI, ReDoc и openapi.json включены."""
+    monkeypatch.setattr(settings, 'enable_docs', True)
+
+    enabled_app = main.create_app()
+
+    assert enabled_app.docs_url == '/docs'
+    assert enabled_app.redoc_url == '/redoc'
+    assert enabled_app.openapi_url == '/openapi.json'
 
 
 async def test_docs_are_disabled_by_setting(
@@ -103,3 +111,30 @@ async def test_docs_are_disabled_by_setting(
     assert docs.status_code == 404
     assert redoc.status_code == 404
     assert openapi.status_code == 404
+
+
+async def test_lifespan_disposes_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При выходе из lifespan пул соединений закрывается."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_engine = AsyncMock()
+    monkeypatch.setattr(main, 'async_engine', fake_engine)
+
+    async with main.lifespan(main.app):
+        pass
+
+    fake_engine.dispose.assert_awaited_once()
+
+
+async def test_lifespan_disposes_engine_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """dispose вызывается даже при исключении внутри lifespan."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_engine = AsyncMock()
+    monkeypatch.setattr(main, 'async_engine', fake_engine)
+
+    with pytest.raises(RuntimeError):
+        async with main.lifespan(main.app):
+            raise RuntimeError('boom')
+
+    fake_engine.dispose.assert_awaited_once()
