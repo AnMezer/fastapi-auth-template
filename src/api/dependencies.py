@@ -18,15 +18,20 @@ async def current_user(
     return user
 
 
-async def current_admin(
+async def is_staff(user: UserSchema, fullauth: FullAuth) -> bool:
+    """Персонал: роль admin или суперпользователь."""
+    if user.is_superuser:
+        return True
+    roles = await fullauth.adapter.get_user_roles(user.id)
+    return ROLE_ADMIN in roles
+
+
+async def current_staff(
     user: Annotated[UserSchema, Depends(current_user)],
     fullauth: Annotated[FullAuth, Depends(get_fullauth)],
 ) -> UserSchema:
-    """Администратор по старшей роли: роль admin или суперпользователь, иначе 403."""
-    if user.is_superuser:
-        return user
-    roles = await fullauth.adapter.get_user_roles(user.id)
-    if ROLE_ADMIN not in roles:
+    """Доступ персонала: роль admin или суперпользователь, иначе 403."""
+    if not await is_staff(user, fullauth):
         raise FORBIDDEN_EXCEPTION
     return user
 

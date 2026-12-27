@@ -8,14 +8,14 @@ from fastapi_fullauth.fullauth import FullAuth
 from fastapi_fullauth.types import UserSchema
 from httpx import ASGITransport, AsyncClient, Response
 
-from src.api.dependencies import current_admin, current_superuser, current_user
+from src.api.dependencies import current_staff, current_superuser, current_user
 from tests.data.users import PRIMARY_USER, ROLE_ADMIN, SECOND_USER
 from tests.factories import UserFactory
 
 
 @pytest.fixture
 def dependency_app(fullauth: FullAuth) -> FastAPI:
-    """Мини-приложение с ручками под зависимости current_user/admin/superuser."""
+    """Мини-приложение с ручками под зависимости current_user/staff/superuser."""
     app = FastAPI()
     fullauth.bind(app)
 
@@ -26,11 +26,11 @@ def dependency_app(fullauth: FullAuth) -> FastAPI:
         """Ручка авторизованного пользователя."""
         return {'email': user.email}
 
-    @app.get('/admin')
-    async def admin_route(
-        user: Annotated[UserSchema, Depends(current_admin)],
+    @app.get('/staff')
+    async def staff_route(
+        user: Annotated[UserSchema, Depends(current_staff)],
     ) -> dict[str, str]:
-        """Ручка администратора или суперпользователя."""
+        """Ручка персонала: роль admin или суперпользователь."""
         return {'email': user.email}
 
     @app.get('/superuser')
@@ -63,7 +63,7 @@ async def _get(client: AsyncClient, path: str, token: str) -> Response:
 
 async def test_protected_routes_require_token(client: AsyncClient) -> None:
     """Без токена все три зависимости отдают 401 с WWW-Authenticate: Bearer."""
-    for path in ('/user', '/admin', '/superuser'):
+    for path in ('/user', '/staff', '/superuser'):
         response = await client.get(path)
 
         assert response.status_code == 401
@@ -82,29 +82,29 @@ async def test_current_user_allows_authenticated_user(
     assert response.json() == {'email': PRIMARY_USER.email}
 
 
-async def test_plain_user_is_forbidden_for_admin_and_superuser(
+async def test_plain_user_is_forbidden_for_staff_and_superuser(
     client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
 ) -> None:
-    """Пользователь без ролей получает 403 на ручках админа и суперпользователя."""
+    """Пользователь без ролей получает 403 на ручках персонала и суперпользователя."""
     user = await user_factory(PRIMARY_USER)
     token = _token_for(fullauth, user.id)
 
-    assert (await _get(client, '/admin', token)).status_code == 403
+    assert (await _get(client, '/staff', token)).status_code == 403
     assert (await _get(client, '/superuser', token)).status_code == 403
 
 
-async def test_admin_role_passes_admin_route_only(
+async def test_admin_role_passes_staff_route_only(
     client: AsyncClient,
     adapter: SQLAlchemyAdapter,
     fullauth: FullAuth,
     user_factory: UserFactory,
 ) -> None:
-    """Роль admin даёт доступ к ручке админа, но не к ручке суперпользователя."""
+    """Роль admin даёт доступ к ручке персонала, но не к ручке суперпользователя."""
     user = await user_factory(PRIMARY_USER)
     await adapter.assign_role(user.id, ROLE_ADMIN)
     token = _token_for(fullauth, user.id)
 
-    assert (await _get(client, '/admin', token)).status_code == 200
+    assert (await _get(client, '/staff', token)).status_code == 200
     assert (await _get(client, '/superuser', token)).status_code == 403
 
 
@@ -114,10 +114,10 @@ async def test_superuser_passes_both_routes(
     fullauth: FullAuth,
     user_factory: UserFactory,
 ) -> None:
-    """Суперпользователь проходит и админскую ручку, и ручку суперпользователя."""
+    """Суперпользователь проходит и ручку персонала, и ручку суперпользователя."""
     user = await user_factory(SECOND_USER)
     await adapter.update_user(user.id, {'is_superuser': True})
     token = _token_for(fullauth, user.id)
 
-    assert (await _get(client, '/admin', token)).status_code == 200
+    assert (await _get(client, '/staff', token)).status_code == 200
     assert (await _get(client, '/superuser', token)).status_code == 200
