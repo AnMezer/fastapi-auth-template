@@ -253,3 +253,41 @@ async def test_logout_without_credentials_returns_401(client: AsyncClient) -> No
     response = await client.post(f'{AUTH_PREFIX}/logout', json={})
 
     assert response.status_code == 401
+
+
+async def test_full_auth_flow_register_login_refresh_logout(
+    client: AsyncClient,
+) -> None:
+    """Сквозной сценарий: регистрация, логин, refresh, logout и отзыв токенов."""
+    registered = await client.post(
+        f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
+    )
+    assert registered.status_code == 202
+
+    login = await client.post(
+        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
+    )
+    assert login.status_code == 200
+    tokens = login.json()
+
+    refreshed = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert refreshed.status_code == 200
+    rotated = refreshed.json()
+
+    logout = await client.post(
+        f'{AUTH_PREFIX}/logout',
+        headers={'Authorization': f"Bearer {rotated['access_token']}"},
+    )
+    assert logout.status_code == 204
+
+    after_logout = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': rotated['refresh_token']}
+    )
+    assert after_logout.status_code == 401
+
+    old_refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert old_refresh.status_code == 401

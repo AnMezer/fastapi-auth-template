@@ -140,3 +140,10 @@ async def test_health_skips_redis_when_disabled(
 
     assert response.status_code == 200
     assert response.json() == {'status': 'ok'}
+
+
+async def test_health_rejects_non_get_method(client: AsyncClient) -> None:
+    """Другие методы на /health не поддерживаются (405)."""
+    response = await client.post('/health')
+
+    assert response.status_code == 405
