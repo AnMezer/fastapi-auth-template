@@ -25,9 +25,7 @@ class _Item(Base):
     title: Mapped[str] = mapped_column(String(100), unique=True)
     description: Mapped[str | None] = mapped_column(String(255), default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
-    notes: Mapped[list['_Note']] = relationship(
-        lazy='raise', back_populates='item'
-    )
+    notes: Mapped[list['_Note']] = relationship(lazy='raise', back_populates='item')
 
 
 class _Note(Base):
@@ -79,9 +77,7 @@ async def _clean_test_tables(engine: AsyncEngine) -> AsyncIterator[None]:
             await connection.execute(delete(_Item))
         else:
             await connection.execute(
-                text(
-                    'TRUNCATE TABLE test_notes, test_items RESTART IDENTITY CASCADE'
-                )
+                text('TRUNCATE TABLE test_notes, test_items RESTART IDENTITY CASCADE')
             )
     yield
 
@@ -104,9 +100,7 @@ async def test_create_get_update_delete_cycle(
     assert found is not None
     assert found.title == 'Первый'
 
-    updated = await crud.update(
-        db_session, found, _ItemUpdate(description='новое')
-    )
+    updated = await crud.update(db_session, found, _ItemUpdate(description='новое'))
     assert updated.title == 'Первый'
     assert updated.description == 'новое'
 
@@ -120,9 +114,7 @@ async def test_commit_false_keeps_transaction_open(
     """commit=False: в другой сессии данные видны только после commit."""
     crud = _ItemCRUD()
 
-    item = await crud.create(
-        db_session, _ItemCreate(title='Черновик'), commit=False
-    )
+    item = await crud.create(db_session, _ItemCreate(title='Черновик'), commit=False)
     assert item.id is not None
 
     async with session_maker() as other_session:
@@ -169,9 +161,7 @@ async def test_load_options_preloads_relation(
     db_session: AsyncSession, session_maker: async_sessionmaker[AsyncSession]
 ) -> None:
     """load_options подгружает связь; без него обращение к связи падает."""
-    created = await _ItemCRUD().create(
-        db_session, _ItemCreate(title='С заметкой')
-    )
+    created = await _ItemCRUD().create(db_session, _ItemCreate(title='С заметкой'))
     db_session.add(_Note(item_id=created.id, body='заметка'))
     await db_session.commit()
 
@@ -206,9 +196,7 @@ async def test_mutations_are_logged(
     crud = _ItemCRUD()
 
     item = await crud.create(db_session, _ItemCreate(title='Лог'))
-    updated = await crud.update(
-        db_session, item, _ItemUpdate(description='описание')
-    )
+    updated = await crud.update(db_session, item, _ItemUpdate(description='описание'))
     await crud.delete(db_session, updated)
 
     output = capsys.readouterr().out

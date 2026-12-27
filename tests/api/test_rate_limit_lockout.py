@@ -53,9 +53,7 @@ def _client_for(app: FastAPI, host: str) -> AsyncClient:
     )
 
 
-async def _post_login(
-    app: FastAPI, host: str, email: str, password: str
-) -> Response:
+async def _post_login(app: FastAPI, host: str, email: str, password: str) -> Response:
     """POST /auth/login с заданного IP клиента."""
     async with _client_for(app, host) as client:
         return await client.post(
@@ -66,9 +64,7 @@ async def _post_login(
 async def _post_register(app: FastAPI, host: str, data: UserData) -> Response:
     """POST /auth/register с заданного IP клиента."""
     async with _client_for(app, host) as client:
-        return await client.post(
-            f'{AUTH_PREFIX}/register', json=data.as_payload()
-        )
+        return await client.post(f'{AUTH_PREFIX}/register', json=data.as_payload())
 
 
 def test_protection_is_enabled_and_wired_to_config(fullauth: FullAuth) -> None:
@@ -97,14 +93,10 @@ async def test_login_rate_limit_returns_429_after_limit_requests(
     limit = auth_service.fullauth.config.AUTH_RATE_LIMITS.login
 
     for _ in range(limit):
-        response = await _post_login(
-            app, IP_ONE, PRIMARY_USER.email, WRONG_PASSWORD
-        )
+        response = await _post_login(app, IP_ONE, PRIMARY_USER.email, WRONG_PASSWORD)
         assert response.status_code == 401
 
-    blocked = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    blocked = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
 
     # Лимит проверяется до credentials: верный пароль тоже получает 429.
     assert blocked.status_code == 429
@@ -128,14 +120,10 @@ async def test_rate_limit_counts_requests_per_ip_not_per_user(
         )
         assert response.status_code == 401
 
-    same_ip = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    same_ip = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
     assert same_ip.status_code == 429
 
-    other_ip = await _post_login(
-        app, IP_TWO, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    other_ip = await _post_login(app, IP_TWO, PRIMARY_USER.email, PRIMARY_USER.password)
     assert other_ip.status_code == 200
 
 
@@ -148,9 +136,7 @@ async def test_register_has_its_own_rate_limit_bucket(app: FastAPI) -> None:
     for _ in range(login_limit):
         response = await _post_login(app, IP_ONE, UNKNOWN_EMAIL, WRONG_PASSWORD)
         assert response.status_code == 401
-    blocked_login = await _post_login(
-        app, IP_ONE, UNKNOWN_EMAIL, WRONG_PASSWORD
-    )
+    blocked_login = await _post_login(app, IP_ONE, UNKNOWN_EMAIL, WRONG_PASSWORD)
     assert blocked_login.status_code == 429
 
     for index in range(register_limit):
@@ -187,9 +173,7 @@ async def test_account_locked_after_max_failed_attempts(
         )
         assert response.status_code == 401
 
-    locked = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    locked = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
 
     assert locked.status_code == 401
     assert locked.json() == {'detail': 'Could not validate credentials'}
@@ -209,22 +193,18 @@ async def test_lockout_is_per_account_and_hides_its_state(
         )
         assert response.status_code == 401
 
-    locked = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
-    wrong_password = await _post_login(
-        app, IP_ONE, SECOND_USER.email, WRONG_PASSWORD
-    )
+    locked = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
+    wrong_password = await _post_login(app, IP_ONE, SECOND_USER.email, WRONG_PASSWORD)
 
     assert locked.status_code == 401
-    assert locked.json() == wrong_password.json() == {
-        'detail': 'Could not validate credentials'
-    }
+    assert (
+        locked.json()
+        == wrong_password.json()
+        == {'detail': 'Could not validate credentials'}
+    )
 
     # Другой аккаунт с того же IP не заблокирован.
-    other_user = await _post_login(
-        app, IP_ONE, SECOND_USER.email, SECOND_USER.password
-    )
+    other_user = await _post_login(app, IP_ONE, SECOND_USER.email, SECOND_USER.password)
     assert other_user.status_code == 200
 
 
@@ -241,9 +221,7 @@ async def test_successful_login_resets_failed_attempts(
         )
         assert response.status_code == 401
 
-    success = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    success = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
     assert success.status_code == 200
 
     for index in range(max_attempts - 1):
@@ -252,9 +230,7 @@ async def test_successful_login_resets_failed_attempts(
         )
         assert response.status_code == 401
 
-    again = await _post_login(
-        app, IP_TWO, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    again = await _post_login(app, IP_TWO, PRIMARY_USER.email, PRIMARY_USER.password)
     assert again.status_code == 200
 
 
@@ -267,12 +243,8 @@ async def test_lockout_shares_counter_across_email_case(
 
     for index in range(max_attempts):
         email = PRIMARY_USER.email.upper() if index % 2 else PRIMARY_USER.email
-        response = await _post_login(
-            app, f'10.0.5.{index}', email, WRONG_PASSWORD
-        )
+        response = await _post_login(app, f'10.0.5.{index}', email, WRONG_PASSWORD)
         assert response.status_code == 401
 
-    locked = await _post_login(
-        app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password
-    )
+    locked = await _post_login(app, IP_ONE, PRIMARY_USER.email, PRIMARY_USER.password)
     assert locked.status_code == 401

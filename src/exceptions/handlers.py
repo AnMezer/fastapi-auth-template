@@ -144,9 +144,7 @@ async def sqlalchemy_error_handler(
     return _error_response(_internal_error())
 
 
-async def fullauth_error_handler(
-    request: Request, exc: FullAuthError
-) -> JSONResponse:
+async def fullauth_error_handler(request: Request, exc: FullAuthError) -> JSONResponse:
     """Исключение fastapi_fullauth вне его роутеров."""
     error = _fullauth_error(exc)
     logger.warning(
@@ -173,24 +171,31 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 def register_exception_handlers(app: FastAPI) -> None:
     """Регистрирует переводы исключений в HTTP-ответы и их логирование."""
     app.add_exception_handler(
-        RequestValidationError, validation_error_handler  # type: ignore[arg-type]
+        RequestValidationError,
+        validation_error_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        APIError, api_error_handler  # type: ignore[arg-type]
+        APIError,
+        api_error_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        IntegrityError, integrity_error_handler  # type: ignore[arg-type]
+        IntegrityError,
+        integrity_error_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        OperationalError, db_unavailable_handler  # type: ignore[arg-type]
+        OperationalError,
+        db_unavailable_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        InterfaceError, db_unavailable_handler  # type: ignore[arg-type]
+        InterfaceError,
+        db_unavailable_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        SQLAlchemyError, sqlalchemy_error_handler  # type: ignore[arg-type]
+        SQLAlchemyError,
+        sqlalchemy_error_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
-        FullAuthError, fullauth_error_handler  # type: ignore[arg-type]
+        FullAuthError,
+        fullauth_error_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(Exception, unhandled_error_handler)

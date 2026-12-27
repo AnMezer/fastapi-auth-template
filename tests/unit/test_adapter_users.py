@@ -127,9 +127,7 @@ async def test_delete_user_cascades_refresh_tokens(
 ) -> None:
     """Удаление пользователя работает без загрузки токенов: их удаляет БД."""
     user = await user_factory(PRIMARY_USER)
-    await adapter.store_refresh_token(
-        build_refresh_token_record(user.id, 'digest-1')
-    )
+    await adapter.store_refresh_token(build_refresh_token_record(user.id, 'digest-1'))
 
     await adapter.delete_user(user.id)
 
