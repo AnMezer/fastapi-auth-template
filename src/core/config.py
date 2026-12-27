@@ -5,6 +5,9 @@ from urllib.parse import quote
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Путь к .env считается от файла: запуск не из корня репозитория не ломает настройки.
+ENV_FILE = Path(__file__).resolve().parents[2] / 'infra' / '.env'
+
 
 class Settings(BaseSettings):
     """Настройки приложения"""
@@ -18,12 +21,11 @@ class Settings(BaseSettings):
     # Префикс версии API для бизнес-ручек (health остаётся в корне)
     api_prefix: str = '/api/v1'
 
-    #Настройки суперюзера
+    # Настройки суперюзера
     create_superuser: bool = False
     superuser_email: str
     superuser_login: str
     superuser_password: str
-
 
     # Выбор БД: postgres (параметры POSTGRES_*) или sqlite (файл SQLITE_DB_PATH)
     db_backend: Literal['postgres', 'sqlite'] = 'postgres'
@@ -48,7 +50,7 @@ class Settings(BaseSettings):
     redis_outer_port: int = 6379
     redis_password: str = ''
 
-    #Настройки авторизации
+    # Настройки авторизации
     secret_key: str
     jwt_issuer: str
     jwt_audience: str
@@ -62,7 +64,7 @@ class Settings(BaseSettings):
     log_backup_count: int = 5
 
     model_config = SettingsConfigDict(
-        env_file='infra/.env', extra='ignore', case_sensitive=False
+        env_file=ENV_FILE, extra='ignore', case_sensitive=False
     )
 
     @model_validator(mode='after')

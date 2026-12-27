@@ -49,9 +49,7 @@ LogOutput = Literal['console', 'file', 'both']
 EventSource = Literal['user', 'system']
 
 # Поля контекста (log_context), которые попадают в каждую запись.
-_context: ContextVar[dict[str, object] | None] = ContextVar(
-    'log_context', default=None
-)
+_context: ContextVar[dict[str, object] | None] = ContextVar('log_context', default=None)
 
 # Атрибуты LogRecord, которые не считаются пользовательскими полями (extra).
 _STANDARD_ATTRS = frozenset(
@@ -150,9 +148,7 @@ class LogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         """Собирает строку записи; трейсбэк исключения — следующими строками."""
         level, source, event, message, fields = _record_parts(record)
-        kv = ' '.join(
-            f'{key}={_format_value(value)}' for key, value in fields.items()
-        )
+        kv = ' '.join(f'{key}={_format_value(value)}' for key, value in fields.items())
 
         columns = [
             _timestamp(record),

@@ -1,6 +1,8 @@
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -24,8 +26,20 @@ from src.core.db import enable_sqlite_foreign_keys
 from src.services import auth as auth_service
 from tests.factories import UserFactory, build_user_factory
 
-# Тот же образ Postgres, что и в infra/docker-compose.yml.
-POSTGRES_IMAGE = 'postgres:18.6-alpine3.24'
+# Образ Postgres читается из infra/docker-compose.yml, чтобы версии не разъезжались.
+COMPOSE_FILE = Path(__file__).resolve().parents[1] / 'infra' / 'docker-compose.yml'
+POSTGRES_IMAGE_RE = re.compile(r'^\s*image:\s*(postgres:\S+)\s*$', re.MULTILINE)
+
+
+def _postgres_image() -> str:
+    """Читает тег образа Postgres из сервиса db в infra/docker-compose.yml."""
+    compose = COMPOSE_FILE.read_text(encoding='utf-8')
+    match = POSTGRES_IMAGE_RE.search(compose)
+    assert match is not None, f'Образ postgres не найден в {COMPOSE_FILE}'
+    return match.group(1)
+
+
+POSTGRES_IMAGE = _postgres_image()
 TEST_DB_USER = 'test_user'
 TEST_DB_PASSWORD = 'test_password'
 TEST_DB_NAME = 'test_db'
@@ -103,9 +117,7 @@ async def _clean_database(engine: AsyncEngine) -> AsyncIterator[None]:
     async with engine.begin() as connection:
         if engine.dialect.name == 'sqlite':
             for table_name in APP_TABLES:
-                await connection.execute(
-                    PreBase.metadata.tables[table_name].delete()
-                )
+                await connection.execute(PreBase.metadata.tables[table_name].delete())
         else:
             await connection.execute(
                 text(f'TRUNCATE TABLE {", ".join(APP_TABLES)} RESTART IDENTITY CASCADE')
@@ -149,9 +161,7 @@ class _NoopRateLimiter:
 
 
 @pytest.fixture
-def fullauth(
-    monkeypatch: pytest.MonkeyPatch, adapter: SQLAlchemyAdapter
-) -> FullAuth:
+def fullauth(monkeypatch: pytest.MonkeyPatch, adapter: SQLAlchemyAdapter) -> FullAuth:
     """FullAuth для тестов: rate limit, lockout и blacklist в памяти, без Redis."""
     monkeypatch.setattr(auth_service.fullauth, 'auth_rate_limiter', _NoopRateLimiter())
     monkeypatch.setattr(auth_service.fullauth, 'lockout', None)

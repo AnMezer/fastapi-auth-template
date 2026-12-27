@@ -25,9 +25,7 @@ AUTH_PREFIX = '/api/v1/auth'
 
 async def _login_tokens(client: AsyncClient, data: UserData) -> dict[str, str]:
     """Логинится через API и возвращает тело ответа с токенами."""
-    response = await client.post(
-        f'{AUTH_PREFIX}/login', json=data.as_payload()
-    )
+    response = await client.post(f'{AUTH_PREFIX}/login', json=data.as_payload())
     assert response.status_code == 200
     return response.json()
 
@@ -54,9 +52,7 @@ async def test_register_duplicate_email_returns_same_response(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Повторная регистрация не раскрывает, что email уже занят."""
-    first = await client.post(
-        f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
-    )
+    first = await client.post(f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload())
     second = await client.post(
         f'{AUTH_PREFIX}/register', json=PRIMARY_USER.as_payload()
     )
@@ -70,9 +66,7 @@ async def test_register_duplicate_email_returns_same_response(
 
 
 @pytest.mark.parametrize('email', INVALID_EMAILS)
-async def test_register_rejects_invalid_email(
-    client: AsyncClient, email: str
-) -> None:
+async def test_register_rejects_invalid_email(client: AsyncClient, email: str) -> None:
     """Некорректный email отклоняется валидацией (422)."""
     response = await client.post(
         f'{AUTH_PREFIX}/register',
@@ -101,9 +95,7 @@ async def test_login_returns_tokens_and_user(
     """Успешный логин возвращает пару токенов и данные пользователя."""
     user = await user_factory(PRIMARY_USER)
 
-    response = await client.post(
-        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
-    )
+    response = await client.post(f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload())
 
     assert response.status_code == 200
     body = response.json()
@@ -152,9 +144,7 @@ async def test_login_inactive_user_returns_401(
     user = await user_factory(PRIMARY_USER)
     await adapter.update_user(user.id, {'is_active': False})
 
-    response = await client.post(
-        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
-    )
+    response = await client.post(f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload())
 
     assert response.status_code == 401
 
@@ -215,7 +205,7 @@ async def test_logout_by_access_token_revokes_session(
 
     logout = await client.post(
         f'{AUTH_PREFIX}/logout',
-        headers={'Authorization': f"Bearer {tokens['access_token']}"},
+        headers={'Authorization': f'Bearer {tokens["access_token"]}'},
     )
     assert logout.status_code == 204
 
@@ -264,9 +254,7 @@ async def test_full_auth_flow_register_login_refresh_logout(
     )
     assert registered.status_code == 202
 
-    login = await client.post(
-        f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload()
-    )
+    login = await client.post(f'{AUTH_PREFIX}/login', json=PRIMARY_USER.as_payload())
     assert login.status_code == 200
     tokens = login.json()
 
@@ -278,7 +266,7 @@ async def test_full_auth_flow_register_login_refresh_logout(
 
     logout = await client.post(
         f'{AUTH_PREFIX}/logout',
-        headers={'Authorization': f"Bearer {rotated['access_token']}"},
+        headers={'Authorization': f'Bearer {rotated["access_token"]}'},
     )
     assert logout.status_code == 204
 

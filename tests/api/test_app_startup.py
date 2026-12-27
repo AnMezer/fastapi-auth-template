@@ -25,9 +25,7 @@ async def test_only_auth_router_is_mounted(app: FastAPI) -> None:
     assert '/api/v1/auth/refresh' in paths
     assert '/api/v1/auth/logout' in paths
     assert '/health' in paths
-    assert not any(
-        'profile' in path or 'admin' in path for path in paths
-    )
+    assert not any('profile' in path or 'admin' in path for path in paths)
 
 
 async def test_app_metadata_from_settings() -> None:

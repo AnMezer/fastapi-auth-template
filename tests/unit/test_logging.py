@@ -33,9 +33,7 @@ def test_console_line_has_expected_columns(
 ) -> None:
     """Консольная строка: время, уровень, источник, событие, сообщение."""
     configure_logging(level='INFO', output='console')
-    get_logger('tests.app').info(
-        'Something happened', extra={'event': 'auth.login'}
-    )
+    get_logger('tests.app').info('Something happened', extra={'event': 'auth.login'})
 
     parsed = _parse_line(capsys.readouterr().out)
 
@@ -169,10 +167,7 @@ def test_file_output_uses_rotation_settings(tmp_path: Path) -> None:
     assert isinstance(handler, RotatingFileHandler)
     assert handler.maxBytes == 1024
     assert handler.backupCount == 2
-    assert (
-        _parse_line(log_file.read_text(encoding='utf-8'))['message']
-        == 'To file'
-    )
+    assert _parse_line(log_file.read_text(encoding='utf-8'))['message'] == 'To file'
 
 
 def test_both_outputs_write_console_and_file(
