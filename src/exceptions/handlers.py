@@ -1,4 +1,8 @@
+import math
+
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi_fullauth.exceptions import (
     AccountLockedError,
@@ -63,6 +67,28 @@ def _fullauth_error(exc: FullAuthError) -> APIError:
     if isinstance(exc, InvalidPasswordError):
         return APIError(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
     return APIError(status.HTTP_400_BAD_REQUEST, 'Некорректный запрос')
+
+
+def _json_safe(value: object) -> object:
+    """Заменяет NaN/Infinity на строки: json.dumps падает на не-конечных float."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+async def validation_error_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """422 FastAPI с безопасной сериализацией деталей (NaN/Infinity в input)."""
+    details = _json_safe(jsonable_encoder(exc.errors()))
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={'detail': details},
+    )
 
 
 async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
@@ -146,6 +172,9 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Регистрирует переводы исключений в HTTP-ответы и их логирование."""
+    app.add_exception_handler(
+        RequestValidationError, validation_error_handler  # type: ignore[arg-type]
+    )
     app.add_exception_handler(
         APIError, api_error_handler  # type: ignore[arg-type]
     )
