@@ -4,8 +4,8 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
-from src import main
 from src.core.config import Settings, settings
+from src.services import auth as auth_service
 
 
 def _build(
@@ -118,7 +118,7 @@ def test_auth_config_enables_redis_backends(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(settings, 'redis_server', 'localhost')
     monkeypatch.setattr(settings, 'redis_outer_port', 9002)
 
-    config = main._auth_config()
+    config = auth_service._auth_config()
 
     assert config.REDIS_URL == 'redis://default:secret@localhost:9002/0'
     assert config.BLACKLIST_BACKEND == 'redis'
@@ -130,7 +130,7 @@ def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> N
     """При REDIS_ENABLED=false остаются in-memory бэкенды по умолчанию."""
     monkeypatch.setattr(settings, 'redis_enabled', False)
 
-    config = main._auth_config()
+    config = auth_service._auth_config()
 
     assert config.BLACKLIST_BACKEND == 'memory'
     assert config.LOCKOUT_BACKEND == 'memory'
@@ -183,7 +183,7 @@ def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, 'jwt_issuer', 'my-issuer')
     monkeypatch.setattr(settings, 'jwt_audience', 'my-audience')
 
-    config = main._auth_config()
+    config = auth_service._auth_config()
 
     assert config.JWT_ISSUER == 'my-issuer'
     assert config.JWT_AUDIENCE == 'my-audience'
@@ -191,7 +191,7 @@ def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_real_auth_config_matches_settings() -> None:
     """Реальный конфиг FullAuth в приложении совпадает с текущими Settings."""
-    config = main.fullauth.config
+    config = auth_service.fullauth.config
     expected_backend = 'redis' if settings.redis_enabled else 'memory'
 
     issuer = config.JWT_ISSUER

@@ -8,8 +8,8 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src import main
 from src.models.user import User
+from src.services.auth import fullauth
 from tests.data.users import (
     INVALID_EMAILS,
     INVALID_PASSWORDS,
@@ -114,7 +114,7 @@ async def test_login_returns_tokens_and_user(
     assert body['user']['id'] == str(user.id)
     assert body['user']['email'] == PRIMARY_USER.email
 
-    payload = await main.fullauth.token_engine.decode_token(
+    payload = await fullauth.token_engine.decode_token(
         body['access_token'], expected_type='access'
     )
     assert payload.sub == str(user.id)
@@ -225,7 +225,7 @@ async def test_logout_by_access_token_revokes_session(
     assert refresh.status_code == 401
 
     with pytest.raises(TokenError):
-        await main.fullauth.token_engine.decode_token(
+        await fullauth.token_engine.decode_token(
             tokens['access_token'], expected_type='access'
         )
 

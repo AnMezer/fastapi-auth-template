@@ -21,6 +21,7 @@ from src import main
 from src.core.base_model import PreBase
 from src.core.config import settings
 from src.core.db import enable_sqlite_foreign_keys
+from src.services import auth as auth_service
 from tests.factories import UserFactory, build_user_factory
 
 # Тот же образ Postgres, что и в infra/docker-compose.yml.
@@ -133,8 +134,8 @@ def adapter(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> SQLAlchemyAdapter:
     """Реальный адаптер, направленный на тестовую БД."""
-    monkeypatch.setattr(main.adapter, '_session_maker', session_maker)
-    return main.adapter
+    monkeypatch.setattr(auth_service.adapter, '_session_maker', session_maker)
+    return auth_service.adapter
 
 
 class _NoopRateLimiter:
@@ -152,15 +153,15 @@ def fullauth(
     monkeypatch: pytest.MonkeyPatch, adapter: SQLAlchemyAdapter
 ) -> FullAuth:
     """FullAuth для тестов: rate limit, lockout и blacklist в памяти, без Redis."""
-    monkeypatch.setattr(main.fullauth, 'auth_rate_limiter', _NoopRateLimiter())
-    monkeypatch.setattr(main.fullauth, 'lockout', None)
-    memory_config = main.fullauth.config.model_copy(
+    monkeypatch.setattr(auth_service.fullauth, 'auth_rate_limiter', _NoopRateLimiter())
+    monkeypatch.setattr(auth_service.fullauth, 'lockout', None)
+    memory_config = auth_service.fullauth.config.model_copy(
         update={'BLACKLIST_BACKEND': 'memory'}
     )
     monkeypatch.setattr(
-        main.fullauth.token_engine, 'blacklist', create_blacklist(memory_config)
+        auth_service.fullauth.token_engine, 'blacklist', create_blacklist(memory_config)
     )
-    return main.fullauth
+    return auth_service.fullauth
 
 
 @pytest.fixture

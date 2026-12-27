@@ -7,7 +7,7 @@ from fastapi_fullauth.protection.lockout import create_lockout
 from fastapi_fullauth.protection.ratelimit import AuthRateLimiter
 from httpx import ASGITransport, AsyncClient, Response
 
-from src import main
+from src.services import auth as auth_service
 from tests.data.users import (
     PRIMARY_USER,
     SECOND_USER,
@@ -28,19 +28,21 @@ IP_TWO = '10.0.0.2'
 @pytest.fixture
 def fullauth(adapter: SQLAlchemyAdapter, monkeypatch: pytest.MonkeyPatch) -> FullAuth:
     """FullAuth с настоящими rate limiter и lockout (in-memory бэкенды)."""
-    config = main.fullauth.config.model_copy(
+    config = auth_service.fullauth.config.model_copy(
         update={
             'BLACKLIST_BACKEND': 'memory',
             'LOCKOUT_BACKEND': 'memory',
             'RATE_LIMIT_BACKEND': 'memory',
         }
     )
-    monkeypatch.setattr(main.fullauth, 'lockout', create_lockout(config))
-    monkeypatch.setattr(main.fullauth, 'auth_rate_limiter', AuthRateLimiter(config))
+    monkeypatch.setattr(auth_service.fullauth, 'lockout', create_lockout(config))
     monkeypatch.setattr(
-        main.fullauth.token_engine, 'blacklist', create_blacklist(config)
+        auth_service.fullauth, 'auth_rate_limiter', AuthRateLimiter(config)
     )
-    return main.fullauth
+    monkeypatch.setattr(
+        auth_service.fullauth.token_engine, 'blacklist', create_blacklist(config)
+    )
+    return auth_service.fullauth
 
 
 def _client_for(app: FastAPI, host: str) -> AsyncClient:
@@ -71,9 +73,9 @@ async def _post_register(app: FastAPI, host: str, data: UserData) -> Response:
 
 def test_protection_is_enabled_and_wired_to_config(fullauth: FullAuth) -> None:
     """Rate limiter и lockout созданы с порогами из конфига FullAuth."""
-    config = main.fullauth.config
-    lockout = main.fullauth.lockout
-    limiter = main.fullauth.auth_rate_limiter
+    config = auth_service.fullauth.config
+    lockout = auth_service.fullauth.lockout
+    limiter = auth_service.fullauth.auth_rate_limiter
 
     assert config.LOCKOUT_ENABLED is True
     assert config.AUTH_RATE_LIMIT_ENABLED is True
@@ -92,7 +94,7 @@ async def test_login_rate_limit_returns_429_after_limit_requests(
 ) -> None:
     """После лимита попыток логина с одного IP идёт 429 с заголовками лимита."""
     await user_factory(PRIMARY_USER)
-    limit = main.fullauth.config.AUTH_RATE_LIMITS.login
+    limit = auth_service.fullauth.config.AUTH_RATE_LIMITS.login
 
     for _ in range(limit):
         response = await _post_login(
@@ -118,7 +120,7 @@ async def test_rate_limit_counts_requests_per_ip_not_per_user(
 ) -> None:
     """Лимит общий на IP: смена email его не обнуляет, другой IP не затронут."""
     await user_factory(PRIMARY_USER)
-    limit = main.fullauth.config.AUTH_RATE_LIMITS.login
+    limit = auth_service.fullauth.config.AUTH_RATE_LIMITS.login
 
     for index in range(limit):
         response = await _post_login(
@@ -139,7 +141,7 @@ async def test_rate_limit_counts_requests_per_ip_not_per_user(
 
 async def test_register_has_its_own_rate_limit_bucket(app: FastAPI) -> None:
     """Бакеты лимитов раздельные: исчерпанный login не блокирует register."""
-    config = main.fullauth.config
+    config = auth_service.fullauth.config
     login_limit = config.AUTH_RATE_LIMITS.login
     register_limit = config.AUTH_RATE_LIMITS.register
 
@@ -176,7 +178,7 @@ async def test_account_locked_after_max_failed_attempts(
 ) -> None:
     """После порога неудач верный пароль получает 401: аккаунт заблокирован."""
     await user_factory(PRIMARY_USER)
-    max_attempts = main.fullauth.config.MAX_LOGIN_ATTEMPTS
+    max_attempts = auth_service.fullauth.config.MAX_LOGIN_ATTEMPTS
 
     for index in range(max_attempts):
         # Свой IP на попытку: rate limit не мешает набрать порог lockout.
@@ -199,7 +201,7 @@ async def test_lockout_is_per_account_and_hides_its_state(
     """Блокировка висит на аккаунте, ответ неотличим от неверного пароля."""
     await user_factory(PRIMARY_USER)
     await user_factory(SECOND_USER)
-    max_attempts = main.fullauth.config.MAX_LOGIN_ATTEMPTS
+    max_attempts = auth_service.fullauth.config.MAX_LOGIN_ATTEMPTS
 
     for index in range(max_attempts):
         response = await _post_login(
@@ -231,7 +233,7 @@ async def test_successful_login_resets_failed_attempts(
 ) -> None:
     """Успешный логин обнуляет счётчик неудач и не даёт аккаунту заблокироваться."""
     await user_factory(PRIMARY_USER)
-    max_attempts = main.fullauth.config.MAX_LOGIN_ATTEMPTS
+    max_attempts = auth_service.fullauth.config.MAX_LOGIN_ATTEMPTS
 
     for index in range(max_attempts - 1):
         response = await _post_login(
@@ -261,7 +263,7 @@ async def test_lockout_shares_counter_across_email_case(
 ) -> None:
     """Счётчик неудач общий для регистра email: смена регистра не сбрасывает его."""
     await user_factory(PRIMARY_USER)
-    max_attempts = main.fullauth.config.MAX_LOGIN_ATTEMPTS
+    max_attempts = auth_service.fullauth.config.MAX_LOGIN_ATTEMPTS
 
     for index in range(max_attempts):
         email = PRIMARY_USER.email.upper() if index % 2 else PRIMARY_USER.email
