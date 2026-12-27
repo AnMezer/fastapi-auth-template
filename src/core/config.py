@@ -10,11 +10,13 @@ class Settings(BaseSettings):
     """Настройки приложения"""
 
     """Общие настройки приложения"""
-    title: str = 'Default title'
+    title: str = 'FastAPI Auth Template'
     version: str = '0.1.0'
     description: str = 'Auth template for FastAPI projects'
     # Документация API: /docs, /redoc, /openapi.json
     enable_docs: bool = True
+    # Префикс версии API для бизнес-ручек (health остаётся в корне)
+    api_prefix: str = '/api/v1'
 
     #Настройки суперюзера
     create_superuser: bool = False

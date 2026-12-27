@@ -1,0 +1,37 @@
+from fastapi_fullauth.adapters import SQLAlchemyAdapter
+from fastapi_fullauth.config import FullAuthConfig
+from fastapi_fullauth.fullauth import FullAuth
+
+from src.core.config import settings
+from src.core.db import session_maker
+from src.models.user import RefreshToken, Role, User, UserRole
+
+adapter = SQLAlchemyAdapter(
+    session_maker=session_maker,
+    user_model=User,
+    refresh_token_model=RefreshToken,
+    role_model=Role,
+    user_role_model=UserRole,
+)
+
+
+def _auth_config() -> FullAuthConfig:
+    """Собирает конфиг FullAuth: JWT issuer/audience и redis-бэкенды."""
+    if not settings.redis_enabled:
+        return FullAuthConfig(
+            SECRET_KEY=settings.secret_key,
+            JWT_ISSUER=settings.jwt_issuer,
+            JWT_AUDIENCE=settings.jwt_audience,
+        )
+    return FullAuthConfig(
+        SECRET_KEY=settings.secret_key,
+        JWT_ISSUER=settings.jwt_issuer,
+        JWT_AUDIENCE=settings.jwt_audience,
+        REDIS_URL=settings.redis_url,
+        BLACKLIST_BACKEND='redis',
+        LOCKOUT_BACKEND='redis',
+        RATE_LIMIT_BACKEND='redis',
+    )
+
+
+fullauth = FullAuth(adapter=adapter, config=_auth_config())

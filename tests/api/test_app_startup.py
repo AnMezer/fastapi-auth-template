@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src import lifespan as lifespan_module
 from src import main
 from src.core.config import settings
 from src.models.user import User
@@ -23,9 +24,19 @@ async def test_only_auth_router_is_mounted(app: FastAPI) -> None:
     assert '/api/v1/auth/register' in paths
     assert '/api/v1/auth/refresh' in paths
     assert '/api/v1/auth/logout' in paths
+    assert '/health' in paths
     assert not any(
         'profile' in path or 'admin' in path for path in paths
     )
+
+
+async def test_app_metadata_from_settings() -> None:
+    """FastAPI получает title/version/description из Settings."""
+    app = main.create_app()
+
+    assert app.title == settings.title
+    assert app.version == settings.version
+    assert app.description == settings.description
 
 
 async def test_lifespan_creates_superuser(
@@ -38,7 +49,7 @@ async def test_lifespan_creates_superuser(
     monkeypatch.setattr(settings, 'superuser_email', SUPERUSER.email)
     monkeypatch.setattr(settings, 'superuser_password', SUPERUSER.password)
 
-    async with main.lifespan(main.app):
+    async with lifespan_module.lifespan(main.app):
         pass
 
     created = await adapter.get_user_by_email(SUPERUSER.email)
@@ -57,9 +68,9 @@ async def test_lifespan_skips_existing_superuser(
     monkeypatch.setattr(settings, 'superuser_email', SUPERUSER.email)
     monkeypatch.setattr(settings, 'superuser_password', SUPERUSER.password)
 
-    async with main.lifespan(main.app):
+    async with lifespan_module.lifespan(main.app):
         pass
-    async with main.lifespan(main.app):
+    async with lifespan_module.lifespan(main.app):
         pass
 
     users_count = await db_session.scalar(select(func.count()).select_from(User))
@@ -74,7 +85,7 @@ async def test_lifespan_skips_superuser_when_disabled(
     """При CREATE_SUPERUSER=False lifespan никого не создаёт."""
     monkeypatch.setattr(settings, 'create_superuser', False)
 
-    async with main.lifespan(main.app):
+    async with lifespan_module.lifespan(main.app):
         pass
 
     users_count = await db_session.scalar(select(func.count()).select_from(User))
@@ -117,9 +128,10 @@ async def test_lifespan_disposes_engine(monkeypatch: pytest.MonkeyPatch) -> None
     """При выходе из lifespan пул соединений закрывается."""
     monkeypatch.setattr(settings, 'create_superuser', False)
     fake_engine = AsyncMock()
-    monkeypatch.setattr(main, 'async_engine', fake_engine)
+    monkeypatch.setattr(lifespan_module, 'async_engine', fake_engine)
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
 
-    async with main.lifespan(main.app):
+    async with lifespan_module.lifespan(main.app):
         pass
 
     fake_engine.dispose.assert_awaited_once()
@@ -131,10 +143,24 @@ async def test_lifespan_disposes_engine_on_error(
     """dispose вызывается даже при исключении внутри lifespan."""
     monkeypatch.setattr(settings, 'create_superuser', False)
     fake_engine = AsyncMock()
-    monkeypatch.setattr(main, 'async_engine', fake_engine)
+    monkeypatch.setattr(lifespan_module, 'async_engine', fake_engine)
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
 
     with pytest.raises(RuntimeError):
-        async with main.lifespan(main.app):
+        async with lifespan_module.lifespan(main.app):
             raise RuntimeError('boom')
 
     fake_engine.dispose.assert_awaited_once()
+
+
+async def test_lifespan_closes_fullauth(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При выходе из lifespan закрываются ресурсы fullauth (Redis-пулы)."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_fullauth = AsyncMock()
+    monkeypatch.setattr(lifespan_module, 'async_engine', AsyncMock())
+    monkeypatch.setattr(lifespan_module, 'fullauth', fake_fullauth)
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    fake_fullauth.aclose.assert_awaited_once()
