@@ -2,10 +2,10 @@ from typing import Annotated
 
 from fastapi import Depends
 from fastapi_fullauth.dependencies import current_user as fullauth_current_user
-from fastapi_fullauth.dependencies import get_fullauth
 from fastapi_fullauth.exceptions import FORBIDDEN_EXCEPTION
-from fastapi_fullauth.fullauth import FullAuth
 from fastapi_fullauth.types import UserSchema
+
+from src.crud.users import users_crud
 
 # Старшая роль в иерархии: суперпользователь (флаг) > admin > user.
 ROLE_ADMIN = 'admin'
@@ -18,20 +18,19 @@ async def current_user(
     return user
 
 
-async def is_staff(user: UserSchema, fullauth: FullAuth) -> bool:
+async def is_staff(user: UserSchema) -> bool:
     """Персонал: роль admin или суперпользователь."""
     if user.is_superuser:
         return True
-    roles = await fullauth.adapter.get_user_roles(user.id)
+    roles = await users_crud.get_roles(user.id)
     return ROLE_ADMIN in roles
 
 
 async def current_staff(
     user: Annotated[UserSchema, Depends(current_user)],
-    fullauth: Annotated[FullAuth, Depends(get_fullauth)],
 ) -> UserSchema:
     """Доступ персонала: роль admin или суперпользователь, иначе 403."""
-    if not await is_staff(user, fullauth):
+    if not await is_staff(user):
         raise FORBIDDEN_EXCEPTION
     return user
 

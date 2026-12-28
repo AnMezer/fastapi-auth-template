@@ -9,6 +9,7 @@ from tests.data.users import (
     PRIMARY_USER,
     ROLE_ADMIN,
     SECOND_USER,
+    SUPERUSER,
     WRONG_PASSWORD,
 )
 from tests.factories import UserFactory
@@ -43,6 +44,30 @@ RAW_INVALID_BODIES: tuple[str, ...] = (
     '{"current_password": "StrongPass123", "new_password": NaN}',
     '{"current_password": NaN, "new_password": "NewStrongPass123"}',
     '{"current_password": "StrongPass123", "new_password": Infinity}',
+    '[]',
+    'null',
+)
+
+# Невалидные тела PATCH: null, пустые строки, нестроковые типы, лишние поля.
+INVALID_USER_UPDATE_PAYLOADS: tuple[dict[str, object], ...] = (
+    {'email': None},
+    {'is_active': None},
+    {'is_verified': None},
+    {'email': ''},
+    {'email': 'not-an-email'},
+    {'email': 123},
+    {'is_active': 'maybe'},
+    {'is_active': []},
+    {'is_superuser': True},
+)
+
+# Сырые тела PATCH: битый JSON, NaN/Infinity (json.loads их принимает), не объект.
+RAW_INVALID_USER_UPDATE_BODIES: tuple[str, ...] = (
+    '{',
+    'not json at all',
+    '{"is_active": NaN}',
+    '{"is_verified": Infinity}',
+    '{"email": NaN}',
     '[]',
     'null',
 )
@@ -280,11 +305,34 @@ async def test_change_password_without_current_returns_400(
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize('method', ('PATCH', 'DELETE', 'PUT'))
-async def test_users_me_change_methods_not_exposed(
+async def test_users_me_put_not_exposed(
+    client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
+) -> None:
+    """PUT /users/me не подключён (405): такого метода нет ни у одного маршрута."""
+    user = await user_factory(PRIMARY_USER)
+
+    response = await client.put(
+        f'{USERS_PREFIX}/me', headers=_auth_headers(_token_for(fullauth, user.id))
+    )
+
+    assert response.status_code == 405
+
+
+@pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
+async def test_users_me_patch_delete_requires_token(
+    client: AsyncClient, method: str
+) -> None:
+    """PATCH/DELETE /users/me без токена отдают 401."""
+    response = await client.request(method, f'{USERS_PREFIX}/me')
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
+async def test_users_me_patch_delete_forbidden_for_plain_user(
     client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory, method: str
 ) -> None:
-    """PATCH/DELETE/PUT /users/me не подключены (405), даже с токеном."""
+    """PATCH/DELETE /users/me обычному пользователю: 403 (нужен суперпользователь)."""
     user = await user_factory(PRIMARY_USER)
 
     response = await client.request(
@@ -293,7 +341,28 @@ async def test_users_me_change_methods_not_exposed(
         headers=_auth_headers(_token_for(fullauth, user.id)),
     )
 
-    assert response.status_code == 405
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
+async def test_users_me_patch_delete_rejected_for_superuser(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    method: str,
+) -> None:
+    """Даже суперпользователю PATCH/DELETE /users/me отвечают 422: me не UUID."""
+    user = await user_factory(PRIMARY_USER)
+    await adapter.update_user(user.id, {'is_superuser': True})
+
+    response = await client.request(
+        method,
+        f'{USERS_PREFIX}/me',
+        headers=_auth_headers(_token_for(fullauth, user.id)),
+    )
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize('payload', INVALID_CHANGE_PASSWORD_PAYLOADS, ids=repr)
@@ -369,6 +438,438 @@ async def test_users_get_rejects_non_uuid_id(
     response = await client.get(
         f'{USERS_PREFIX}/{raw_id}',
         headers=_auth_headers(_token_for(fullauth, user.id)),
+    )
+
+    assert response.status_code == 422
+    assert isinstance(response.json()['detail'], list)
+
+
+async def test_users_all_requires_token(client: AsyncClient) -> None:
+    """GET /users/all без токена отдаёт 401."""
+    response = await client.get(f'{USERS_PREFIX}/all')
+
+    assert response.status_code == 401
+
+
+async def test_users_all_forbidden_for_plain_user(
+    client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
+) -> None:
+    """GET /users/all обычному пользователю: 403."""
+    user = await user_factory(PRIMARY_USER)
+
+    response = await client.get(
+        f'{USERS_PREFIX}/all', headers=_auth_headers(_token_for(fullauth, user.id))
+    )
+
+    assert response.status_code == 403
+
+
+async def test_users_all_returns_profiles_for_admin(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Админ получает полные профили всех пользователей."""
+    admin = await user_factory(PRIMARY_USER)
+    await user_factory(SECOND_USER)
+    await adapter.assign_role(admin.id, ROLE_ADMIN)
+
+    response = await client.get(
+        f'{USERS_PREFIX}/all', headers=_auth_headers(_token_for(fullauth, admin.id))
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert {item['email'] for item in body} == {
+        PRIMARY_USER.email,
+        SECOND_USER.email,
+    }
+    assert all(
+        set(item) == {'id', 'email', 'is_active', 'is_verified', 'is_superuser'}
+        for item in body
+    )
+
+
+async def test_users_all_superuser_pagination(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Суперпользователь видит всех; limit и offset делят список без пересечений."""
+    admin = await user_factory(PRIMARY_USER)
+    await user_factory(SECOND_USER)
+    await user_factory(SUPERUSER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    headers = _auth_headers(_token_for(fullauth, admin.id))
+
+    everything = await client.get(f'{USERS_PREFIX}/all', headers=headers)
+    first = await client.get(f'{USERS_PREFIX}/all?limit=2', headers=headers)
+    second = await client.get(f'{USERS_PREFIX}/all?limit=2&offset=2', headers=headers)
+
+    assert everything.status_code == 200
+    assert len(everything.json()) == 3
+    first_ids = [item['id'] for item in first.json()]
+    second_ids = [item['id'] for item in second.json()]
+    assert len(first_ids) == 2
+    assert len(second_ids) == 1
+    assert not set(first_ids) & set(second_ids)
+    assert set(first_ids) | set(second_ids) == {
+        item['id'] for item in everything.json()
+    }
+
+
+@pytest.mark.parametrize(
+    'params',
+    ({'limit': 0}, {'limit': 101}, {'offset': -1}, {'limit': 'abc'}),
+    ids=repr,
+)
+async def test_users_all_rejects_invalid_pagination(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    params: dict[str, str | int],
+) -> None:
+    """Невалидные limit/offset отклоняются валидацией (422)."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.assign_role(admin.id, ROLE_ADMIN)
+
+    response = await client.get(
+        f'{USERS_PREFIX}/all',
+        params=params,
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_users_all_post_not_allowed(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """POST /users/all не поддерживается (405)."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.assign_role(admin.id, ROLE_ADMIN)
+
+    response = await client.post(
+        f'{USERS_PREFIX}/all', headers=_auth_headers(_token_for(fullauth, admin.id))
+    )
+
+    assert response.status_code == 405
+
+
+async def test_update_user_requires_token(client: AsyncClient) -> None:
+    """PATCH /users/{id} без токена отдаёт 401."""
+    response = await client.patch(
+        f'{USERS_PREFIX}/{uuid4()}', json={'is_active': False}
+    )
+
+    assert response.status_code == 401
+
+
+async def test_update_user_forbidden_for_plain_user(
+    client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
+) -> None:
+    """PATCH /users/{id} обычному пользователю: 403."""
+    user = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        json={'is_active': False},
+        headers=_auth_headers(_token_for(fullauth, user.id)),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_update_user_forbidden_for_admin(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """PATCH /users/{id} админу (без флага суперпользователя) тоже 403."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.assign_role(admin.id, ROLE_ADMIN)
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        json={'is_active': False},
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_update_user_changes_fields(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Суперпользователь меняет email и флаги пользователя."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        json={'email': 'updated@example.com', 'is_active': False, 'is_verified': True},
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'id': str(other.id),
+        'email': 'updated@example.com',
+        'is_active': False,
+        'is_verified': True,
+        'is_superuser': False,
+    }
+
+
+async def test_update_user_unknown_id_returns_404(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """PATCH несуществующего пользователя: 404."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{uuid4()}',
+        json={'is_active': False},
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {'detail': 'Пользователь не найден'}
+
+
+async def test_update_user_duplicate_email_returns_409(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Занятый email при PATCH: 409 от обработчика IntegrityError."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        json={'email': PRIMARY_USER.email},
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize('payload', INVALID_USER_UPDATE_PAYLOADS, ids=repr)
+async def test_update_user_rejects_invalid_payload(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    payload: dict[str, object],
+) -> None:
+    """null, пустые строки, нестроковые типы и лишние поля дают 422, а не 500."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        json=payload,
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 422
+    assert isinstance(response.json()['detail'], list)
+
+
+@pytest.mark.parametrize('body', RAW_INVALID_USER_UPDATE_BODIES, ids=repr)
+async def test_update_user_rejects_raw_invalid_body(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    body: str,
+) -> None:
+    """Битый JSON, NaN/Infinity и не-объект дают 422, а не 500."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    headers = {**JSON_HEADERS, **_auth_headers(_token_for(fullauth, admin.id))}
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}', content=body, headers=headers
+    )
+
+    assert response.status_code == 422
+    assert isinstance(response.json()['detail'], list)
+
+
+async def test_update_user_rejects_non_json_content_type(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """JSON-тело с Content-Type text/plain не принимается (422)."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    headers = {
+        **_auth_headers(_token_for(fullauth, admin.id)),
+        'Content-Type': 'text/plain',
+    }
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{other.id}',
+        content='{"is_active": false}',
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+
+
+async def test_delete_user_requires_token(client: AsyncClient) -> None:
+    """DELETE /users/{id} без токена отдаёт 401."""
+    response = await client.delete(f'{USERS_PREFIX}/{uuid4()}')
+
+    assert response.status_code == 401
+
+
+async def test_delete_user_forbidden_for_plain_user(
+    client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
+) -> None:
+    """DELETE /users/{id} обычному пользователю: 403."""
+    user = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{other.id}',
+        headers=_auth_headers(_token_for(fullauth, user.id)),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_delete_user_forbidden_for_admin(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """DELETE /users/{id} админу (без флага суперпользователя) тоже 403."""
+    admin = await user_factory(PRIMARY_USER)
+    other = await user_factory(SECOND_USER)
+    await adapter.assign_role(admin.id, ROLE_ADMIN)
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{other.id}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_delete_user_removes_account_and_token(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Суперпользователь удаляет другого: 204, профиль 404, токен удалённого 401."""
+    admin = await user_factory(PRIMARY_USER)
+    victim = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{victim.id}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 204
+    assert response.content == b''
+
+    deleted = await client.get(
+        f'{USERS_PREFIX}/{victim.id}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+    victim_me = await client.get(
+        f'{USERS_PREFIX}/me',
+        headers=_auth_headers(_token_for(fullauth, victim.id)),
+    )
+    assert deleted.status_code == 404
+    assert victim_me.status_code == 401
+
+
+async def test_delete_user_unknown_id_returns_404(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """DELETE несуществующего пользователя: 404."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{uuid4()}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 404
+
+
+async def test_delete_user_self_returns_400(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Суперпользователь не может удалить собственный аккаунт (400)."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{admin.id}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {'detail': 'Нельзя удалить собственный аккаунт'}
+
+
+@pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
+@pytest.mark.parametrize('raw_id', ('not-a-uuid', '123', 'null'), ids=repr)
+async def test_users_update_delete_reject_non_uuid_id(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    method: str,
+    raw_id: str,
+) -> None:
+    """Невалидный user_id в PATCH/DELETE отклоняется валидацией (422)."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+
+    response = await client.request(
+        method,
+        f'{USERS_PREFIX}/{raw_id}',
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
     )
 
     assert response.status_code == 422
