@@ -11,6 +11,7 @@ from tests.data.users import (
     SECOND_USER,
     SUPERUSER,
     WRONG_PASSWORD,
+    UserData,
 )
 from tests.factories import UserFactory
 
@@ -83,6 +84,13 @@ def _auth_headers(token: str) -> dict[str, str]:
     return {'Authorization': f'Bearer {token}'}
 
 
+async def _login_tokens(client: AsyncClient, data: UserData) -> dict[str, str]:
+    """Логинится через API и возвращает тело ответа с токенами."""
+    response = await client.post(f'{AUTH_PREFIX}/login', json=data.as_payload())
+    assert response.status_code == 200
+    return response.json()
+
+
 async def test_users_me_requires_token(client: AsyncClient) -> None:
     """GET /users/me без токена отдаёт 401 с WWW-Authenticate: Bearer."""
     response = await client.get(f'{USERS_PREFIX}/me')
@@ -100,6 +108,14 @@ async def test_users_me_rejects_broken_token(
     )
 
     assert response.status_code == 401
+
+
+async def test_users_get_by_id_requires_token(client: AsyncClient) -> None:
+    """GET /users/{id} без токена отдаёт 401 с WWW-Authenticate: Bearer."""
+    response = await client.get(f'{USERS_PREFIX}/{uuid4()}')
+
+    assert response.status_code == 401
+    assert response.headers['WWW-Authenticate'] == 'Bearer'
 
 
 async def test_users_me_returns_own_profile(
@@ -225,19 +241,33 @@ async def test_change_password_requires_token(client: AsyncClient) -> None:
 
 
 async def test_change_password_switches_login_password(
-    client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
+    client: AsyncClient, user_factory: UserFactory
 ) -> None:
-    """Смена пароля проходит: старый пароль не работает, новый работает."""
-    user = await user_factory(PRIMARY_USER)
+    """Смена пароля отзывает старые сессии: старые токены и пароль не работают."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+    me_before = await client.get(
+        f'{USERS_PREFIX}/me', headers=_auth_headers(tokens['access_token'])
+    )
+    assert me_before.status_code == 200
 
     response = await client.post(
         f'{USERS_PREFIX}/me/change-password',
         json={'current_password': PRIMARY_USER.password, 'new_password': NEW_PASSWORD},
-        headers=_auth_headers(_token_for(fullauth, user.id)),
+        headers=_auth_headers(tokens['access_token']),
     )
 
     assert response.status_code == 200
-    assert 'detail' in response.json()
+    assert response.json() == {'detail': 'Password changed successfully.'}
+
+    old_me = await client.get(
+        f'{USERS_PREFIX}/me', headers=_auth_headers(tokens['access_token'])
+    )
+    old_refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert old_me.status_code == 401
+    assert old_refresh.status_code == 401
 
     old_login = await client.post(
         f'{AUTH_PREFIX}/login',
@@ -632,6 +662,40 @@ async def test_update_user_changes_fields(
         'is_verified': True,
         'is_superuser': False,
     }
+
+
+async def test_deactivation_revokes_existing_tokens(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Деактивация ломает уже выданные токены пользователя (401 на access и refresh)."""
+    admin = await user_factory(PRIMARY_USER)
+    victim = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    tokens = await _login_tokens(client, SECOND_USER)
+    me_before = await client.get(
+        f'{USERS_PREFIX}/me', headers=_auth_headers(tokens['access_token'])
+    )
+    assert me_before.status_code == 200
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{victim.id}',
+        json={'is_active': False},
+        headers=_auth_headers(_token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 200
+    assert response.json()['is_active'] is False
+    me_after = await client.get(
+        f'{USERS_PREFIX}/me', headers=_auth_headers(tokens['access_token'])
+    )
+    refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert me_after.status_code == 401
+    assert refresh.status_code == 401
 
 
 async def test_update_user_unknown_id_returns_404(

@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.logging import configure_logging
 from src.models.user import User
 from src.services.auth import fullauth
 from tests.data.users import (
@@ -135,6 +136,39 @@ async def test_login_unknown_email_returns_401(client: AsyncClient) -> None:
     )
 
     assert response.status_code == 401
+
+
+async def test_auth_does_not_log_password_or_tokens(
+    client: AsyncClient,
+    user_factory: UserFactory,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Неудачный и успешный логин, refresh не пишут пароль и токены в лог."""
+    await user_factory(PRIMARY_USER)
+    configure_logging(level='DEBUG', output='console')
+
+    failed_login = await client.post(
+        f'{AUTH_PREFIX}/login',
+        json={'email': PRIMARY_USER.email, 'password': WRONG_PASSWORD},
+    )
+    assert failed_login.status_code == 401
+    tokens = await _login_tokens(client, PRIMARY_USER)
+    refreshed = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert refreshed.status_code == 200
+    rotated = refreshed.json()
+
+    output = capsys.readouterr().out
+    assert PRIMARY_USER.password not in output
+    assert WRONG_PASSWORD not in output
+    for secret in (
+        tokens['access_token'],
+        tokens['refresh_token'],
+        rotated['access_token'],
+        rotated['refresh_token'],
+    ):
+        assert secret not in output
 
 
 async def test_login_inactive_user_returns_401(
