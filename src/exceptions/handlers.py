@@ -12,8 +12,8 @@ from fastapi_fullauth.exceptions import (
     InvalidPasswordError,
     TokenError,
     UserAlreadyExistsError,
-    UserNotFoundError,
 )
+from fastapi_fullauth.exceptions import UserNotFoundError as FullAuthUserNotFoundError
 from sqlalchemy.exc import (
     IntegrityError,
     InterfaceError,
@@ -52,7 +52,7 @@ def _error_response(error: APIError) -> JSONResponse:
 
 def _fullauth_error(exc: FullAuthError) -> APIError:
     """Переводит исключение fastapi_fullauth в APIError."""
-    if isinstance(exc, UserNotFoundError):
+    if isinstance(exc, FullAuthUserNotFoundError):
         return APIError(status.HTTP_404_NOT_FOUND, 'Объект не найден')
     if isinstance(exc, UserAlreadyExistsError):
         return APIError(status.HTTP_409_CONFLICT, 'Пользователь уже существует')

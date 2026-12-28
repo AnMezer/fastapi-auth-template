@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import (
 from testcontainers.community.postgres import PostgresContainer
 
 from src import main
+from src.core import db as db_module
 from src.core.base_model import PreBase
 from src.core.config import settings
 from src.core.db import enable_sqlite_foreign_keys
@@ -145,8 +146,9 @@ def adapter(
     monkeypatch: pytest.MonkeyPatch,
     session_maker: async_sessionmaker[AsyncSession],
 ) -> SQLAlchemyAdapter:
-    """Реальный адаптер, направленный на тестовую БД."""
+    """Реальный адаптер и DBSession, направленные на тестовую БД."""
     monkeypatch.setattr(auth_service.adapter, '_session_maker', session_maker)
+    monkeypatch.setattr(db_module, 'session_maker', session_maker)
     return auth_service.adapter
 
 
