@@ -27,11 +27,37 @@ uv run uvicorn src.main:app --reload --port 8001
 - Swagger UI: `/docs`, OpenAPI: `/openapi.json`, отключается через `ENABLE_DOCS=False`.
 - Healthcheck: `GET /health` отвечает 200, если БД доступна (и Redis при `REDIS_ENABLED=True`), иначе 503.
 
-## Шаг 3. Проверки
+## Шаг 3. Администратор и роли
+
+- Быстрый способ: `CREATE_SUPERUSER=True` в `infra/.env` и перезапуск, суперпользователь создаётся из `SUPERUSER_EMAIL`/`SUPERUSER_PASSWORD`.
+- Роль `admin` даёт доступ к `/users/all` и чужим профилям целиком; суперпользователь (флаг `is_superuser`) дополнительно может `PATCH` и `DELETE /users/{id}`.
+- Создать пользователя из консоли (пароль хешируется, дубликат email - ошибка):
+
+```bash
+uv run python -c "import asyncio; from src.services.users import create_user; print(asyncio.run(create_user('admin2@example.com', 'StrongPass123')).id)"
+```
+
+- Роли и флаг суперпользователя выдаются по id пользователя (UUID): id виден из вывода команды выше или в БД (`SELECT id, email FROM fullauth_users`).
+- Выдать роль `admin` или `user` (вместо `<id>` подставь UUID пользователя):
+
+```bash
+uv run python -c "import asyncio; from src.services.users import assign_role; asyncio.run(assign_role('<id>', 'admin'))"
+```
+
+- Сделать пользователя суперпользователем (флаг `is_superuser`):
+
+```bash
+uv run python -c "import asyncio; from src.services.users import set_superuser; asyncio.run(set_superuser('<id>'))"
+```
+
+- Можно сначала зарегистрировать пользователя через `POST /api/v1/auth/register`, затем выдать роль из консоли теми же командами.
+- Несуществующий id даёт `UserNotFoundError`, некорректная строка id - `ValueError`; сервис пишет события `user.created`, `user.role_assigned`, `user.superuser_updated`.
+
+## Шаг 4. Проверки
 
 Тесты, линтеры, pre-commit, миграции и CI описаны в [DEV.md](DEV.md).
 
-## Шаг 4. Своя ручка и сущность
+## Шаг 5. Своя ручка и сущность
 
 - Ручка: создай router в `src/api/endpoints/` и подключи его в `main_router` (`src/api/endpoints/__init__.py`).
 - Сущность: модель от `Base` (`src/core/base_model.py`) в `src/models/`, экспорт модели в `src/models/__init__.py` (иначе Alembic её не увидит), схемы в `src/schemas/`, CRUD от `CRUDBase` (`src/crud/base.py`), затем `uv run alembic revision --autogenerate -m "..."`.
