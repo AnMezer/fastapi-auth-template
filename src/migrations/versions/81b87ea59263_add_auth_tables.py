@@ -1,8 +1,8 @@
 """add auth tables
 
-Revision ID: 72da570cf3e7
+Revision ID: 81b87ea59263
 Revises:
-Create Date: 2026-12-11 06:14:34.641959
+Create Date: 2026-12-28 19:39:41.498988
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '72da570cf3e7'
+revision: str = '81b87ea59263'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -26,7 +26,7 @@ def upgrade() -> None:
         'fullauth_roles',
         sa.Column('id', sa.Uuid(), nullable=False),
         sa.Column('name', sa.String(length=100), nullable=False),
-        sa.PrimaryKeyConstraint('id'),
+        sa.PrimaryKeyConstraint('id', name=op.f('pk_fullauth_roles')),
     )
     op.create_index(
         op.f('ix_fullauth_roles_name'), 'fullauth_roles', ['name'], unique=True
@@ -40,7 +40,7 @@ def upgrade() -> None:
         sa.Column('is_verified', sa.Boolean(), nullable=False),
         sa.Column('is_superuser', sa.Boolean(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-        sa.PrimaryKeyConstraint('id'),
+        sa.PrimaryKeyConstraint('id', name=op.f('pk_fullauth_users')),
     )
     op.create_index(
         op.f('ix_fullauth_users_email'), 'fullauth_users', ['email'], unique=True
@@ -56,8 +56,13 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.String(length=512), nullable=True),
         sa.Column('ip_address', sa.String(length=45), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(['user_id'], ['fullauth_users.id'], ondelete='CASCADE'),
-        sa.PrimaryKeyConstraint('id'),
+        sa.ForeignKeyConstraint(
+            ['user_id'],
+            ['fullauth_users.id'],
+            name=op.f('fk_fullauth_refresh_tokens_user_id_fullauth_users'),
+            ondelete='CASCADE',
+        ),
+        sa.PrimaryKeyConstraint('id', name=op.f('pk_fullauth_refresh_tokens')),
     )
     op.create_index(
         op.f('ix_fullauth_refresh_tokens_expires_at'),
@@ -87,9 +92,21 @@ def upgrade() -> None:
         'fullauth_user_roles',
         sa.Column('user_id', sa.Uuid(), nullable=False),
         sa.Column('role_id', sa.Uuid(), nullable=False),
-        sa.ForeignKeyConstraint(['role_id'], ['fullauth_roles.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['user_id'], ['fullauth_users.id'], ondelete='CASCADE'),
-        sa.PrimaryKeyConstraint('user_id', 'role_id'),
+        sa.ForeignKeyConstraint(
+            ['role_id'],
+            ['fullauth_roles.id'],
+            name=op.f('fk_fullauth_user_roles_role_id_fullauth_roles'),
+            ondelete='CASCADE',
+        ),
+        sa.ForeignKeyConstraint(
+            ['user_id'],
+            ['fullauth_users.id'],
+            name=op.f('fk_fullauth_user_roles_user_id_fullauth_users'),
+            ondelete='CASCADE',
+        ),
+        sa.PrimaryKeyConstraint(
+            'user_id', 'role_id', name=op.f('pk_fullauth_user_roles')
+        ),
     )
     # ### end Alembic commands ###
 
