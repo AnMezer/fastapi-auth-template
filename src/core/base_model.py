@@ -2,13 +2,22 @@ import re
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, TypeDecorator, Uuid
+from sqlalchemy import DateTime, MetaData, TypeDecorator, Uuid
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from uuid_utils import uuid7
 
 _SNAKE_FIRST = re.compile(r'(.)([A-Z][a-z]+)')
 _SNAKE_SECOND = re.compile(r'([a-z0-9])([A-Z])')
+
+# Явные имена индексов и констрейнтов, чтобы миграции не зависели от автогенерации.
+NAMING_CONVENTION = {
+    'ix': 'ix_%(column_0_label)s',
+    'uq': 'uq_%(table_name)s_%(column_0_name)s',
+    'ck': 'ck_%(table_name)s_%(constraint_name)s',
+    'fk': 'fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s',
+    'pk': 'pk_%(table_name)s',
+}
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -51,6 +60,8 @@ def _table_name(class_name: str) -> str:
 
 class PreBase(DeclarativeBase):
     """Базовый класс для всех моделей; datetime-поля получают UTCDateTime (UTC)."""
+
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
     # SQLAlchemy читает карту типов как обычный class attribute.
     type_annotation_map = {datetime: UTCDateTime}  # noqa: RUF012
