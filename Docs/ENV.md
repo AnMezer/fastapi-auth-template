@@ -5,7 +5,7 @@
 ## Режим БД
 
 - `DB_BACKEND` - какую БД использовать: `postgres` или `sqlite`.
-- `SQLITE_DB_PATH` - файл SQLite в режиме `sqlite`, путь от корня репозитория (например `db.sqlite3`).
+- `SQLITE_DB_PATH` - файл SQLite в режиме `sqlite`; относительный путь считается от корня репозитория (например `db.sqlite3`), запуск из другого каталога его не меняет.
 
 ## PostgreSQL (режим `postgres`)
 
@@ -29,7 +29,6 @@
 - `REDIS_PASSWORD` - пароль Redis, обязателен при `REDIS_ENABLED=True`.
 - `REDIS_SERVER` - адрес Redis для приложения (`localhost`, если приложение на хосте).
 - `REDIS_OUTER_PORT` - порт Redis на хосте (в контейнере 6379).
-- `REDIS_PORT` - порт Redis в контейнере, приложением не читается (справочно).
 
 ## Docker Compose
 
@@ -37,22 +36,21 @@
 
 ## Авторизация
 
-- `SECRET_KEY` - ключ подписи JWT, длинная случайная строка (от 32 символов), в проде свой.
+- `SECRET_KEY` - ключ подписи JWT, длинная случайная строка (от 32 символов), в проде свой; сгенерировать: `uv run fullauth secret`. Демо-значение из примера при старте пишет предупреждение `config.demo_secret_key`.
 - `JWT_ISSUER` - `iss` в токенах; токены с чужим `iss` отклоняются.
 - `JWT_AUDIENCE` - `aud` в токенах; токены с чужим `aud` отклоняются.
 
 ## API
 
-- `ENABLE_DOCS` - `True` включает `/docs`, `/redoc`, `/openapi.json`, `False` выключает.
-- `API_PREFIX` - префикс бизнес-ручек (по умолчанию `/api/v1`), `/health` остаётся в корне.
-- `ALLOWED_ORIGINS` - разрешённые CORS-origin: через запятую или JSON-списком, пусто - CORS выключен, `*` не использовать.
+- `ENABLE_DOCS` - `True` включает `/docs`, `/redoc`, `/openapi.json`, `False` выключает (в проде `False`).
+- `API_PREFIX` - префикс бизнес-ручек (по умолчанию `/api/v1`), `/health` остаётся в корне; должен начинаться с `/` и не заканчиваться на `/`.
+- `ALLOWED_ORIGINS` - разрешённые CORS-origin: через запятую или JSON-списком, пусто - CORS выключен. Каждый элемент вида `http://host[:port]` или `https://host[:port]` без пути; `*` и пути отклоняются при старте.
 
 ## Суперпользователь
 
 - `CREATE_SUPERUSER` - `True` создаёт суперпользователя при старте приложения.
-- `SUPERUSER_EMAIL` - email суперпользователя (по нему же вход).
-- `SUPERUSER_PASSWORD` - пароль суперпользователя.
-- `SUPERUSER_LOGIN` - логин из примера, приложением не используется (вход по email), но поле обязательное.
+- `SUPERUSER_EMAIL` - email суперпользователя (по нему же вход), обязателен только при `CREATE_SUPERUSER=True`.
+- `SUPERUSER_PASSWORD` - пароль суперпользователя, обязателен только при `CREATE_SUPERUSER=True`.
 
 ## Логирование
 

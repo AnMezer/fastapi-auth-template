@@ -4,7 +4,7 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
-from src.core.config import Settings, settings
+from src.core.config import DEMO_SECRET_KEY, PROJECT_ROOT, Settings, settings
 from src.services import auth as auth_service
 
 
@@ -21,6 +21,10 @@ def _build(
     redis_password: str = '',
     redis_server: str = 'localhost',
     redis_outer_port: int = 9002,
+    create_superuser: bool = False,
+    superuser_email: str | None = None,
+    superuser_password: str | None = None,
+    api_prefix: str = '/api/v1',
 ) -> Settings:
     """Создаёт Settings без чтения infra/.env (обязательные поля заданы явно)."""
     return Settings(
@@ -36,9 +40,10 @@ def _build(
         redis_password=redis_password,
         redis_server=redis_server,
         redis_outer_port=redis_outer_port,
-        superuser_email='admin@example.com',
-        superuser_login='admin',
-        superuser_password='admin',
+        create_superuser=create_superuser,
+        superuser_email=superuser_email,
+        superuser_password=superuser_password,
+        api_prefix=api_prefix,
         secret_key='secret-key-at-least-32-chars-long!!',
         jwt_issuer='test-issuer',
         jwt_audience='test-audience',
@@ -49,6 +54,45 @@ def test_postgres_requires_credentials() -> None:
     """DB_BACKEND=postgres без POSTGRES_USER/PASSWORD/DB не проходит валидацию."""
     with pytest.raises(ValidationError, match='POSTGRES_USER'):
         _build(db_backend='postgres')
+
+
+def test_superuser_login_field_removed() -> None:
+    """Мёртвое поле SUPERUSER_LOGIN удалено из Settings."""
+    assert 'superuser_login' not in Settings.model_fields
+
+
+def test_superuser_fields_optional_when_disabled() -> None:
+    """При CREATE_SUPERUSER=False поля суперпользователя можно не задавать."""
+    config = _build(db_backend='sqlite')
+
+    assert config.create_superuser is False
+    assert config.superuser_email is None
+    assert config.superuser_password is None
+
+
+def test_superuser_fields_required_when_enabled() -> None:
+    """При CREATE_SUPERUSER=True без SUPERUSER_EMAIL/PASSWORD ошибка валидации."""
+    with pytest.raises(ValidationError, match='SUPERUSER_EMAIL'):
+        _build(db_backend='sqlite', create_superuser=True)
+    with pytest.raises(ValidationError, match='SUPERUSER_PASSWORD'):
+        _build(
+            db_backend='sqlite',
+            create_superuser=True,
+            superuser_email='admin@example.com',
+        )
+
+
+def test_superuser_fields_accepted_when_enabled() -> None:
+    """При CREATE_SUPERUSER=True заполненные поля проходят валидацию."""
+    config = _build(
+        db_backend='sqlite',
+        create_superuser=True,
+        superuser_email='admin@example.com',
+        superuser_password='admin',
+    )
+
+    assert config.superuser_email == 'admin@example.com'
+    assert config.superuser_password == 'admin'
 
 
 def test_postgres_builds_database_url() -> None:
@@ -84,6 +128,21 @@ def test_sqlite_builds_database_url(tmp_path: Path) -> None:
     config = _build(db_backend='sqlite', sqlite_db_path=db_path)
 
     assert config.database_url == f'sqlite+aiosqlite:///{db_path.resolve()}'
+
+
+def test_sqlite_relative_path_resolves_from_project_root() -> None:
+    """Относительный SQLITE_DB_PATH считается от корня репозитория, а не от cwd."""
+    config = _build(db_backend='sqlite', sqlite_db_path=Path('db.sqlite3'))
+
+    expected = (PROJECT_ROOT / 'db.sqlite3').resolve()
+    assert config.database_url == f'sqlite+aiosqlite:///{expected}'
+
+
+def test_demo_secret_key_matches_env_example() -> None:
+    """DEMO_SECRET_KEY совпадает с SECRET_KEY из infra/.env.example."""
+    example = (PROJECT_ROOT / 'infra' / '.env.example').read_text(encoding='utf-8')
+
+    assert f"SECRET_KEY='{DEMO_SECRET_KEY}'" in example
 
 
 def test_redis_disabled_gives_no_url() -> None:
@@ -195,6 +254,52 @@ def test_allowed_origins_empty_env_disables_cors(
     config = _build(db_backend='sqlite')
 
     assert config.allowed_origins == []
+
+
+@pytest.mark.parametrize(
+    'origin',
+    (
+        '*',
+        'http://a.test/path',
+        'http://a.test/',
+        'ftp://a.test',
+        'a.test',
+        'null',
+        'http://a.test?x=1',
+        'http://u:p@a.test',
+        'http://a.test:notaport',
+    ),
+    ids=repr,
+)
+def test_allowed_origins_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    """ALLOWED_ORIGINS: '*', путь, чужая схема, порт и мусор отклоняются на старте."""
+    monkeypatch.setenv('ALLOWED_ORIGINS', origin)
+
+    with pytest.raises(ValidationError, match='ALLOWED_ORIGINS'):
+        _build(db_backend='sqlite')
+
+
+def test_allowed_origin_with_port_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Origin с портом вида http://host:port проходит валидацию."""
+    monkeypatch.setenv('ALLOWED_ORIGINS', 'http://localhost:3000')
+
+    assert _build(db_backend='sqlite').allowed_origins == ['http://localhost:3000']
+
+
+@pytest.mark.parametrize('prefix', ('api/v1', '/api/v1/', '', '/', '/api v1'), ids=repr)
+def test_api_prefix_rejects_invalid_values(prefix: str) -> None:
+    """API_PREFIX без ведущего /, с завершающим / или пробелом отклоняется."""
+    with pytest.raises(ValidationError, match='API_PREFIX'):
+        _build(db_backend='sqlite', api_prefix=prefix)
+
+
+def test_api_prefix_accepts_valid_value() -> None:
+    """Корректный API_PREFIX сохраняется как есть."""
+    assert _build(db_backend='sqlite', api_prefix='/v2').api_prefix == '/v2'
 
 
 def test_db_pool_settings_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
