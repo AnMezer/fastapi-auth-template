@@ -23,6 +23,7 @@
 ## Миграции
 
 - Применить: `uv run alembic upgrade head`.
+- Новые модели класть в `src/models/` и экспортировать в `src/models/__init__.py`: `src/migrations/env.py` импортирует пакет целиком, иначе автогенерация и `alembic check` модель не увидят.
 - Создать после правки моделей: `uv run alembic revision --autogenerate -m "short description"`, затем просмотреть файл.
 - `tests/unit/test_migrations.py` проверяет `upgrade head` на временной SQLite и `alembic check`: расхождение моделей и миграций роняет тест.
 - Имена индексов и констрейнтов задаёт `naming_convention` в `src/core/base_model.py`.
