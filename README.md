@@ -1,74 +1,49 @@
 # FastAPI Auth Template
 
-Шаблон проекта на FastAPI с готовой системой аутентификации и авторизации на базе `fastapi-fullauth`.
+Шаблон бэкенда на FastAPI с готовой аутентификацией и авторизацией на `fastapi-fullauth`: регистрация, вход, refresh-токены, роли и суперпользователь уже работают, новый проект стартует не с нуля.
 
 ## Стек
+
 - Python 3.13
 - FastAPI
-- SQLAlchemy
+- SQLAlchemy 2 (async)
 - Alembic
-- FastAPI-Fullauth
+- fastapi-fullauth
 - uv
-- Docker / Docker Compose (опционально)
 - PostgreSQL или SQLite
 - Redis (опционально)
+- Docker (опционально)
 
 ## Требования
+
 - `uv`
-- `docker`, `docker compose` (нужны для режима с PostgreSQL и для тестов в этом режиме)
+- `git`
+- `docker` и `docker compose` - только для режима PostgreSQL (для SQLite не нужны).
 
-## Запуск проекта
+## Запуск
 
-Режим выбирается в `infra/.env`:
+```bash
+cp infra/.env.example infra/.env                  # 1. настройки
+uv sync                                           # 2. зависимости
+docker compose -f infra/docker-compose.yml up -d  # 3. только для PostgreSQL
+uv run alembic upgrade head                       # 4. миграции
+uv run uvicorn src.main:app --reload --port 8001  # 5. запуск
+```
 
-- полный: PostgreSQL в контейнере и Redis-бэкенды `fastapi_fullauth`
-  (`DB_BACKEND=postgres`, `REDIS_ENABLED=True`, `COMPOSE_PROFILES=postgres,redis`);
-- минимальный: SQLite-файл и in-memory бэкенды, без контейнеров
-  (`DB_BACKEND=sqlite`, `SQLITE_DB_PATH=db.sqlite3`, `REDIS_ENABLED=False`, `COMPOSE_PROFILES=`).
+Swagger UI: <http://127.0.0.1:8001/docs>.
 
-`DATABASE_URL` и `REDIS_URL` в env не задаются: они вычисляются в настройках из `POSTGRES_*`
-и `REDIS_*` (для sqlite URL строится из `SQLITE_DB_PATH`, при `REDIS_ENABLED=False` адрес
-Redis не нужен).
-
-1. Настройка окружения:
-   Скопируйте файл с примером переменных окружения и заполните необходимые значения.
-   ```bash
-   cp infra/.env.example infra/.env
-   ```
-2. Установка зависимостей:
-   ```bash
-   uv sync
-   ```
-3. Инфраструктура (только для полного режима; поднимает сервисы из `COMPOSE_PROFILES`):
-   ```bash
-   docker compose -f infra/docker-compose.yml up -d
-   ```
-4. Применение миграций:
-   ```bash
-   uv run alembic upgrade head
-   ```
-5. Запуск приложения:
-   ```bash
-   uv run uvicorn src.main:app --reload --port 8001
-   ```
-
-Документация API доступна по адресу: http://127.0.0.1:8001/docs
+Минимальный режим без Docker: в `infra/.env` указать `DB_BACKEND=sqlite`, `SQLITE_DB_PATH=db.sqlite3`, `REDIS_ENABLED=False`, `COMPOSE_PROFILES=` и пропустить шаг 3.
 
 ## Тесты
 
 ```bash
-uv run pytest
+uv run pytest                    # Postgres поднимается в Docker автоматически
+DB_BACKEND=sqlite uv run pytest  # без Docker
 ```
 
-В режиме postgres тесты поднимают Postgres в Docker-контейнере автоматически (testcontainers,
-образ, как в `infra/docker-compose.yml`): нужен запущенный Docker, поднимать `docker compose`
-перед тестами не требуется. В режиме sqlite Docker не нужен (база создаётся во временной
-папке):
+## Документация
 
-```bash
-DB_BACKEND=sqlite uv run pytest
-```
-
-Redis для тестов не требуется: blacklist, lockout и rate limit в тестах подменяются in-memory
-реализациями. Таблицы `fullauth_*` очищаются перед каждым тестом.
+- [Docs/README.md](Docs/README.md) - подробнее о проекте, запуске и структуре.
+- [Docs/ENV.md](Docs/ENV.md) - как заполнить `infra/.env` и зачем каждая переменная.
+- [Docs/DEV.md](Docs/DEV.md) - тесты, линтеры, pre-commit, миграции, CI.
 
