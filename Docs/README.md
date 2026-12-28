@@ -34,7 +34,7 @@ uv run uvicorn src.main:app --reload --port 8001
 ## Шаг 4. Своя ручка и сущность
 
 - Ручка: создай router в `src/api/endpoints/` и подключи его в `main_router` (`src/api/endpoints/__init__.py`).
-- Сущность: модель от `Base` (`src/core/base_model.py`), схемы в `src/schemas/`, CRUD от `CRUDBase` (`src/crud/base.py`), затем `uv run alembic revision --autogenerate -m "..."`.
+- Сущность: модель от `Base` (`src/core/base_model.py`) в `src/models/`, экспорт модели в `src/models/__init__.py` (иначе Alembic её не увидит), схемы в `src/schemas/`, CRUD от `CRUDBase` (`src/crud/base.py`), затем `uv run alembic revision --autogenerate -m "..."`.
 - Тесты: happy path и хотя бы одна ошибка (`tests/api/` для HTTP, `tests/unit/` для внутренностей).
 
 ## Структура
