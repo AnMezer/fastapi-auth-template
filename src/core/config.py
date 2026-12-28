@@ -1,9 +1,10 @@
+import json
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import quote
 
-from pydantic import model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Путь к .env считается от файла: запуск не из корня репозитория не ломает настройки.
 ENV_FILE = Path(__file__).resolve().parents[2] / 'infra' / '.env'
@@ -20,6 +21,8 @@ class Settings(BaseSettings):
     enable_docs: bool = True
     # Префикс версии API для бизнес-ручек (health остаётся в корне)
     api_prefix: str = '/api/v1'
+    # CORS: разрешённые origin через запятую или JSON-списком; пусто = выключен
+    allowed_origins: Annotated[list[str], NoDecode] = []
 
     # Настройки суперюзера
     create_superuser: bool = False
@@ -66,6 +69,19 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, extra='ignore', case_sensitive=False
     )
+
+    @field_validator('allowed_origins', mode='before')
+    @classmethod
+    def _parse_allowed_origins(cls, value: object) -> object:
+        """Принимает ALLOWED_ORIGINS строкой через запятую или JSON-списком."""
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith('['):
+                return json.loads(text)
+            return [part.strip() for part in text.split(',') if part.strip()]
+        return value
 
     @model_validator(mode='after')
     def _check_backend_settings(self) -> Self:
