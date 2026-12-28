@@ -85,6 +85,20 @@ async def test_foreign_origin_gets_no_cors_headers(
     assert 'access-control-allow-origin' not in preflight.headers
 
 
+@pytest.mark.parametrize('origin', ('http://allowed.test.evil.test', 'null'), ids=repr)
+async def test_foreign_origin_variants_get_no_cors_headers(
+    monkeypatch: pytest.MonkeyPatch, fullauth: FullAuth, origin: str
+) -> None:
+    """Origin с подменой суффикса или null не получает CORS-заголовков."""
+    app = _app_with_origins(monkeypatch, [ALLOWED_ORIGIN])
+
+    async with _client_for(app) as client:
+        response = await client.get('/api/v1/users/me', headers={'Origin': origin})
+
+    assert response.status_code == 401
+    assert 'access-control-allow-origin' not in response.headers
+
+
 async def test_empty_origins_disables_cors(
     monkeypatch: pytest.MonkeyPatch, fullauth: FullAuth
 ) -> None:

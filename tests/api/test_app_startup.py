@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import lifespan as lifespan_module
 from src import main
-from src.core.config import settings
+from src.core.config import DEMO_SECRET_KEY, settings
+from src.core.logging import configure_logging
 from src.models.user import User
 from tests.data.users import SUPERUSER
 
@@ -162,3 +163,37 @@ async def test_lifespan_closes_fullauth(monkeypatch: pytest.MonkeyPatch) -> None
         pass
 
     fake_fullauth.aclose.assert_awaited_once()
+
+
+async def test_lifespan_warns_on_demo_secret_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Старт с демо-SECRET_KEY пишет предупреждение config.demo_secret_key."""
+    monkeypatch.setattr(settings, 'secret_key', DEMO_SECRET_KEY)
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    monkeypatch.setattr(lifespan_module, 'async_engine', AsyncMock())
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
+    configure_logging(level='WARNING', output='console')
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    assert 'config.demo_secret_key' in capsys.readouterr().out
+
+
+async def test_lifespan_does_not_warn_on_custom_secret_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Свой SECRET_KEY не даёт предупреждения config.demo_secret_key."""
+    monkeypatch.setattr(
+        settings, 'secret_key', 'custom-secret-key-at-least-32-chars-long'
+    )
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    monkeypatch.setattr(lifespan_module, 'async_engine', AsyncMock())
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
+    configure_logging(level='WARNING', output='console')
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    assert 'config.demo_secret_key' not in capsys.readouterr().out

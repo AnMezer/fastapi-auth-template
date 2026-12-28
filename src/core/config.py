@@ -1,13 +1,16 @@
 import json
 from pathlib import Path
 from typing import Annotated, Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-# Путь к .env считается от файла: запуск не из корня репозитория не ломает настройки.
-ENV_FILE = Path(__file__).resolve().parents[2] / 'infra' / '.env'
+# Пути считаются от корня репозитория: запуск не из корня не ломает настройки и БД.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = PROJECT_ROOT / 'infra' / '.env'
+# Демо-значение из infra/.env.example: при старте с ним пишем предупреждение.
+DEMO_SECRET_KEY = 'your-super-secret-key-at-least-32-chars'  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -26,9 +29,8 @@ class Settings(BaseSettings):
 
     # Настройки суперюзера
     create_superuser: bool = False
-    superuser_email: str
-    superuser_login: str
-    superuser_password: str
+    superuser_email: str | None = None
+    superuser_password: str | None = None
 
     # Выбор БД: postgres (параметры POSTGRES_*) или sqlite (файл SQLITE_DB_PATH)
     db_backend: Literal['postgres', 'sqlite'] = 'postgres'
@@ -83,9 +85,48 @@ class Settings(BaseSettings):
             return [part.strip() for part in text.split(',') if part.strip()]
         return value
 
+    @field_validator('allowed_origins')
+    @classmethod
+    def _validate_allowed_origins(cls, value: list[str]) -> list[str]:
+        """Проверяет, что каждый origin - http(s)://host[:port] без '*' и пути."""
+        for origin in value:
+            parsed = urlsplit(origin)
+            if (
+                '*' in origin
+                or parsed.scheme not in ('http', 'https')
+                or not parsed.netloc
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or parsed.username is not None
+                or parsed.password is not None
+            ):
+                raise ValueError(
+                    f'ALLOWED_ORIGINS: {origin!r} не origin вида http://host[:port]'
+                )
+            try:
+                _ = parsed.port
+            except ValueError as exc:
+                raise ValueError(
+                    f'ALLOWED_ORIGINS: {origin!r} содержит неверный порт'
+                ) from exc
+        return value
+
+    @field_validator('api_prefix')
+    @classmethod
+    def _validate_api_prefix(cls, value: str) -> str:
+        """API_PREFIX начинается с /, не заканчивается на / и без пробелов."""
+        if (
+            not value.startswith('/')
+            or value.endswith('/')
+            or any(char.isspace() for char in value)
+        ):
+            raise ValueError('API_PREFIX должен начинаться с / и не заканчиваться на /')
+        return value
+
     @model_validator(mode='after')
     def _check_backend_settings(self) -> Self:
-        """Проверяет параметры postgres и Redis, когда эти backend'ы включены."""
+        """Проверяет параметры postgres, Redis и суперюзера, когда они включены."""
         if self.db_backend == 'postgres':
             required = {
                 'POSTGRES_USER': self.postgres_user,
@@ -99,13 +140,29 @@ class Settings(BaseSettings):
                 )
         if self.redis_enabled and not self.redis_password:
             raise ValueError('REDIS_PASSWORD обязателен при REDIS_ENABLED=true')
+        if self.create_superuser:
+            required_superuser = {
+                'SUPERUSER_EMAIL': self.superuser_email,
+                'SUPERUSER_PASSWORD': self.superuser_password,
+            }
+            missing_superuser = [
+                name for name, value in required_superuser.items() if not value
+            ]
+            if missing_superuser:
+                raise ValueError(
+                    'При CREATE_SUPERUSER=true не заданы: '
+                    f'{", ".join(missing_superuser)}'
+                )
         return self
 
     @property
     def database_url(self) -> str:
         """URL БД: вычисляется из DB_BACKEND и параметров postgres или sqlite."""
         if self.db_backend == 'sqlite':
-            return f'sqlite+aiosqlite:///{self.sqlite_db_path.resolve()}'
+            path = self.sqlite_db_path
+            if not path.is_absolute():
+                path = PROJECT_ROOT / path
+            return f'sqlite+aiosqlite:///{path.resolve()}'
         return (
             f'postgresql+asyncpg://{quote(self.postgres_user, safe="")}:'
             f'{quote(self.postgres_password, safe="")}@{self.postgres_server}:'
