@@ -239,3 +239,20 @@ def test_uvicorn_loggers_propagate_to_root() -> None:
         uvicorn_logger = logging.getLogger(name)
         assert uvicorn_logger.handlers == []
         assert uvicorn_logger.propagate is True
+
+
+def test_library_loggers_mask_emails(capsys: pytest.CaptureFixture[str]) -> None:
+    """Email в логгерах fastapi_fullauth маскируется, включая аргументы."""
+    configure_logging(level='INFO', output='console')
+    get_logger('fastapi_fullauth.login').warning(
+        'Login failed; invalid password: user@example.com'
+    )
+    get_logger('fastapi_fullauth.register').warning(
+        'Registration rejected; email exists: %s', 'other@example.com'
+    )
+
+    output = capsys.readouterr().out
+
+    assert 'user@example.com' not in output
+    assert 'other@example.com' not in output
+    assert output.count('***@***') == 2

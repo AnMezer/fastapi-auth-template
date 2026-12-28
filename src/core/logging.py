@@ -33,6 +33,7 @@
 """
 
 import logging
+import re
 import sys
 import traceback
 from collections.abc import Iterator
@@ -66,6 +67,11 @@ _LEVEL_COLORS = {
     'CRITICAL': '\033[1;31m',
 }
 _SOURCE_COLORS = {'user': '\033[36m', 'system': '\033[34m'}
+
+# Маскировка email в сообщениях логгеров fastapi_fullauth: PII не попадает в лог.
+_EMAIL_RE = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+_MASKED_EMAIL = '***@***'
+_LIBRARY_LOGGER_PREFIX = 'fastapi_fullauth'
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -166,6 +172,21 @@ class LogFormatter(logging.Formatter):
         return line
 
 
+class LibraryEmailFilter(logging.Filter):
+    """Маскирует email в сообщениях логгеров fastapi_fullauth."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Заменяет email на ***@*** в сообщении записи библиотеки."""
+        if not record.name.startswith(_LIBRARY_LOGGER_PREFIX):
+            return True
+        message = record.getMessage()
+        masked = _EMAIL_RE.sub(_MASKED_EMAIL, message)
+        if masked != message:
+            record.msg = masked
+            record.args = ()
+        return True
+
+
 def _build_handlers(
     output: LogOutput,
     log_file: Path | str,
@@ -192,6 +213,9 @@ def _build_handlers(
         )
         file_handler.setFormatter(LogFormatter())
         handlers.append(file_handler)
+
+    for handler in handlers:
+        handler.addFilter(LibraryEmailFilter())
 
     return handlers
 
