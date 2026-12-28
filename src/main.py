@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from src.api.endpoints import main_router
 from src.api.endpoints.system import router as system_router
@@ -12,7 +13,7 @@ configure_logging()
 
 
 def create_app() -> FastAPI:
-    """Создаёт приложение FastAPI: метаданные, docs, хендлеры, роутеры."""
+    """Создаёт приложение FastAPI: метаданные, docs, CORS, хендлеры, роутеры."""
     docs_enabled = settings.enable_docs
     app = FastAPI(
         title=settings.title,
@@ -23,6 +24,14 @@ def create_app() -> FastAPI:
         redoc_url='/redoc' if docs_enabled else None,
         openapi_url='/openapi.json' if docs_enabled else None,
     )
+    if settings.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.allowed_origins,
+            allow_credentials=True,
+            allow_methods=['*'],
+            allow_headers=['*'],
+        )
     register_exception_handlers(app)
     fullauth.bind(app)
     app.include_router(main_router)

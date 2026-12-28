@@ -163,6 +163,40 @@ def test_enable_docs_default_is_true() -> None:
     assert _build(db_backend='sqlite').enable_docs is True
 
 
+def test_allowed_origins_default_is_empty() -> None:
+    """ALLOWED_ORIGINS по умолчанию пуст: CORS выключен."""
+    assert _build(db_backend='sqlite').allowed_origins == []
+
+
+def test_allowed_origins_from_csv_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CSV в ALLOWED_ORIGINS: пробелы обрезаются, пустые части отбрасываются."""
+    monkeypatch.setenv('ALLOWED_ORIGINS', 'http://a.test, https://b.test ,')
+
+    config = _build(db_backend='sqlite')
+
+    assert config.allowed_origins == ['http://a.test', 'https://b.test']
+
+
+def test_allowed_origins_from_json_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ALLOWED_ORIGINS принимает и JSON-список."""
+    monkeypatch.setenv('ALLOWED_ORIGINS', '["http://a.test", "https://b.test"]')
+
+    config = _build(db_backend='sqlite')
+
+    assert config.allowed_origins == ['http://a.test', 'https://b.test']
+
+
+def test_allowed_origins_empty_env_disables_cors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Пустое значение ALLOWED_ORIGINS даёт пустой список."""
+    monkeypatch.setenv('ALLOWED_ORIGINS', '   ')
+
+    config = _build(db_backend='sqlite')
+
+    assert config.allowed_origins == []
+
+
 def test_db_pool_settings_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ключи DB_POOL_* из окружения попадают в поля Settings."""
     monkeypatch.setenv('DB_POOL_SIZE', '7')
