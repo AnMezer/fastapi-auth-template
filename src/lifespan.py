@@ -1,5 +1,6 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -11,6 +12,41 @@ from src.services.auth import adapter, fullauth
 from src.services.system import ensure_superuser
 
 logger = get_logger(__name__)
+
+
+def _log_unused_services() -> None:
+    """Пишет в лог опциональные сервисы, которые не задействованы настройками."""
+    if not settings.redis_enabled:
+        logger.info(
+            'Сервис Redis не задействован',
+            extra={'event': 'config.service_unused', 'service': 'redis'},
+        )
+    if not settings.allowed_origins:
+        logger.info(
+            'Сервис CORS не задействован',
+            extra={'event': 'config.service_unused', 'service': 'cors'},
+        )
+    if not settings.create_superuser:
+        logger.info(
+            'Сервис создания суперпользователя не задействован',
+            extra={'event': 'config.service_unused', 'service': 'superuser'},
+        )
+    if not settings.enable_docs:
+        logger.info(
+            'Сервис документации API не задействован',
+            extra={'event': 'config.service_unused', 'service': 'docs'},
+        )
+
+
+async def _close_resource(name: str, awaitable: Awaitable[Any]) -> None:
+    """Закрывает ресурс, не прерывая shutdown при ошибке."""
+    try:
+        await awaitable
+    except Exception:
+        logger.exception(
+            'Не удалось закрыть ресурс',
+            extra={'event': 'shutdown.close_failed', 'resource': name},
+        )
 
 
 @asynccontextmanager
@@ -32,10 +68,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             email=settings.superuser_email,
             password=settings.superuser_password,
         )
+    logger.info('Приложение запущено', extra={'event': 'app.started'})
+    _log_unused_services()
 
     try:
         yield
     finally:
-        await fullauth.aclose()
-        await close_redis()
-        await async_engine.dispose()
+        await _close_resource('fullauth', fullauth.aclose())
+        await _close_resource('redis', close_redis())
+        await _close_resource('async_engine', async_engine.dispose())

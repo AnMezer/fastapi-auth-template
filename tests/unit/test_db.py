@@ -68,7 +68,7 @@ async def test_get_session_rolls_back_on_sqlalchemy_error(
     assert session.rolled_back is True
 
 
-def test_postgres_engine_applies_pool_settings(
+async def test_postgres_engine_applies_pool_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Проводка: каждое поле Settings уходит в свой аргумент пула.
@@ -85,15 +85,18 @@ def test_postgres_engine_applies_pool_settings(
         db_pool_recycle=60,
         db_pool_timeout=5,
     )
+    engine = db._create_engine()
+    try:
+        pool = engine.pool
 
-    pool = db._create_engine().pool
-
-    assert isinstance(pool, QueuePool)
-    assert pool.size() == 3
-    assert getattr(pool, '_max_overflow', None) == 4
-    assert getattr(pool, '_recycle', None) == 60
-    assert getattr(pool, '_timeout', None) == 5
-    assert getattr(pool, '_pre_ping', None) is True
+        assert isinstance(pool, QueuePool)
+        assert pool.size() == 3
+        assert getattr(pool, '_max_overflow', None) == 4
+        assert getattr(pool, '_recycle', None) == 60
+        assert getattr(pool, '_timeout', None) == 5
+        assert getattr(pool, '_pre_ping', None) is True
+    finally:
+        await engine.dispose()
 
 
 async def test_sqlite_engine_ignores_pool_settings(

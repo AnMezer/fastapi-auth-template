@@ -32,9 +32,14 @@
 - `REDIS_SERVER` - адрес Redis для приложения (`localhost`, если приложение на хосте).
 - `REDIS_OUTER_PORT` - порт Redis на хосте (в контейнере 6379).
 
+## Reverse proxy
+
+- За обратным прокси задайте `FULLAUTH_TRUSTED_PROXY_HEADERS=X-Forwarded-For` (или другой доверенный заголовок) и `FULLAUTH_TRUSTED_PROXY_COUNT=1` (число доверенных прокси). Иначе rate limit видит IP прокси, и общий лимит логинов действует на всех клиентов. Без прокси оставляйте значения по умолчанию.
+
 ## Docker Compose
 
 - `COMPOSE_PROFILES` - какие сервисы поднимать: `postgres,redis`, `postgres`, `redis` или пусто (ничего).
+- Порты БД и Redis проброшены только на `127.0.0.1` (`POSTGRES_OUTER_PORT`, `REDIS_OUTER_PORT`).
 
 ## Авторизация
 
@@ -45,6 +50,11 @@
 - `REFRESH_TOKEN_EXPIRE_DAYS` - срок жизни refresh-токена в днях (30).
 - `JWT_LEEWAY_SECONDS` - допуск по времени при проверке JWT в секундах (30; 0 отключает допуск).
 - `PASSWORD_MIN_LENGTH` - минимальная длина пароля (8); короткие пароли отклоняются при регистрации и смене пароля.
+- `PASSWORD_REQUIRE_UPPERCASE` - требовать заглавную букву в пароле (по умолчанию `False`).
+- `PASSWORD_REQUIRE_LOWERCASE` - требовать строчную букву в пароле (`False`).
+- `PASSWORD_REQUIRE_DIGIT` - требовать цифру в пароле (`False`).
+- `PASSWORD_REQUIRE_SPECIAL` - требовать спецсимвол в пароле (`False`; допустимые символы: `!@#$%^&*(),.?":{}|<>`).
+- Проверки `PASSWORD_*` действуют при регистрации и смене пароля; пароль суперпользователя из `SUPERUSER_PASSWORD` при старте не проверяется.
 - Остальные переменные `FULLAUTH_*` опциональны: `FullAuthConfig` читает их из окружения и файла `.env` в текущей директории, но перечисленные выше поля передаются явно и имеют приоритет.
 
 ## API
@@ -63,6 +73,6 @@
 
 - `LOG_LEVEL` - `DEBUG`, `INFO`, `WARNING`, `ERROR` или `CRITICAL`.
 - `LOG_OUTPUT` - куда писать: `console`, `file` или `both`.
-- `LOG_FILE` - путь к файлу логов (по умолчанию `logs/app.log`).
+- `LOG_FILE` - путь к файлу логов (по умолчанию `logs/app.log`); относительный путь считается от корня репозитория.
 - `LOG_MAX_BYTES` - размер файла до ротации в байтах (10 МБ).
 - `LOG_BACKUP_COUNT` - сколько архивных копий хранить (5).

@@ -20,9 +20,10 @@ def _test_engine(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_redis_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Сбрасывает кэш Redis-клиента и счётчики фейка перед каждым тестом."""
+    """Сбрасывает кэш Redis-клиента, состояние ошибок и счётчики фейка."""
     monkeypatch.setattr(health, '_redis_client', None)
     monkeypatch.setattr(health, '_redis_url', None)
+    monkeypatch.setattr(health, '_last_errors', {})
     _FakeRedis.created = 0
     _FakeRedis.last_url = None
     _FakeRedis.last_kwargs = {}
@@ -149,6 +150,54 @@ async def test_health_returns_503_when_db_unavailable(
     output = capsys.readouterr().out
     assert 'ERROR' in output
     assert 'health.db_unavailable' in output
+
+
+async def test_health_repeats_error_without_traceback(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Повтор той же ошибки health-check пишется одной строкой без трейсбэка."""
+    configure_logging(level='INFO', output='console')
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+    monkeypatch.setattr(health, 'async_engine', _FailingEngine())
+
+    first = await client.get('/health')
+    first_output = capsys.readouterr().out
+    second = await client.get('/health')
+    second_output = capsys.readouterr().out
+
+    assert first.status_code == 503
+    assert 'Traceback (most recent call last)' in first_output
+    assert second.status_code == 503
+    assert 'WARNING' in second_output
+    assert 'health.db_unavailable' in second_output
+    assert 'Traceback (most recent call last)' not in second_output
+
+
+async def test_health_reports_error_with_traceback_after_recovery(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """После успешной проверки новая ошибка снова пишется с трейсбэком."""
+    configure_logging(level='INFO', output='console')
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+    monkeypatch.setattr(health, 'async_engine', _FailingEngine())
+    first = await client.get('/health')
+    capsys.readouterr()
+    monkeypatch.setattr(health, 'async_engine', engine)
+    ok = await client.get('/health')
+    capsys.readouterr()
+    monkeypatch.setattr(health, 'async_engine', _FailingEngine())
+    third = await client.get('/health')
+    third_output = capsys.readouterr().out
+
+    assert first.status_code == 503
+    assert ok.status_code == 200
+    assert third.status_code == 503
+    assert 'Traceback (most recent call last)' in third_output
 
 
 async def test_health_ok_when_redis_available(

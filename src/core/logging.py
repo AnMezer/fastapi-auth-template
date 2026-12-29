@@ -48,7 +48,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Literal
 
-from src.core.config import settings
+from src.core.config import PROJECT_ROOT, settings
 
 LogOutput = Literal['console', 'file', 'both']
 EventSource = Literal['user', 'system']
@@ -212,6 +212,8 @@ def _build_handlers(
 
     if output in ('file', 'both'):
         path = Path(log_file)
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
         path.parent.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
             path,

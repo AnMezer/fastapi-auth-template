@@ -65,9 +65,13 @@ async def read_user(
 async def update_user(
     user_id: UUID,
     payload: UserUpdate,
-    _superuser: Annotated[UserSchema, Depends(current_superuser)],
+    current: Annotated[UserSchema, Depends(current_superuser)],
 ) -> UserSchema:
     """Меняет email и флаги пользователя: только суперпользователь."""
+    if user_id == current.id and payload.is_active is False:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, 'Нельзя деактивировать собственный аккаунт'
+        )
     if await users_crud.get(user_id) is None:
         raise UserNotFoundError()
     return await users_crud.update(user_id, payload.model_dump(exclude_unset=True))

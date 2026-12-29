@@ -6,14 +6,15 @@ from fastapi_fullauth.types import UserSchema
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.exceptions.users import UserNotFoundError
 from src.models.user import User
 
 
 class UserCRUD:
     """CRUD пользователей: прячет fastapi_fullauth.
 
-    Операции с пользователем делегируются адаптеру библиотеки, список строится
-    своим `select(User)` в сессии, переданной из ручки.
+    Операции с пользователем делегируются адаптеру библиотеки и не блокируют
+    строку, список строится своим `select(User)` в сессии из ручки.
     """
 
     def __init__(self, adapter: SQLAlchemyAdapter) -> None:
@@ -38,7 +39,10 @@ class UserCRUD:
 
     async def update(self, user_id: UUID, data: dict[str, Any]) -> UserSchema:
         """Обновляет переданные поля пользователя и возвращает его."""
-        return await self._adapter.update_user(user_id, data)
+        try:
+            return await self._adapter.update_user(user_id, data)
+        except ValueError as exc:
+            raise UserNotFoundError() from exc
 
     async def delete(self, user_id: UUID) -> None:
         """Удаляет пользователя по id."""

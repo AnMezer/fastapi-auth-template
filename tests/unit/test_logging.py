@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from src.core import logging as core_logging
 from src.core.config import settings
 from src.core.logging import (
     LogFormatter,
@@ -205,6 +206,24 @@ def test_configure_logging_reads_settings_by_default(
     assert handler.maxBytes == 2048
     assert handler.backupCount == 3
     assert logging.getLogger().level == logging.DEBUG
+
+
+def test_relative_log_file_resolves_from_project_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Относительный LOG_FILE считается от корня проекта, а не от cwd."""
+    project_root = tmp_path / 'project'
+    cwd = tmp_path / 'cwd'
+    project_root.mkdir()
+    cwd.mkdir()
+    monkeypatch.setattr(core_logging, 'PROJECT_ROOT', project_root)
+    monkeypatch.chdir(cwd)
+
+    configure_logging(level='INFO', output='file', log_file=Path('nested/app.log'))
+
+    (handler,) = logging.getLogger().handlers
+    assert isinstance(handler, RotatingFileHandler)
+    assert handler.baseFilename == str(project_root / 'nested' / 'app.log')
 
 
 def test_console_output_has_no_ansi_codes_when_not_tty(

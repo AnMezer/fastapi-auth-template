@@ -38,8 +38,9 @@ class CRUDBase[ModelT: Base, CreateT: BaseModel, UpdateT: BaseModel]:
     Вызовы в ручке (сессия из `DBSession`, по умолчанию CRUD сам коммитит)::
 
         obj = await order_crud.create(session, payload)
-        obj = await order_crud.get(session, obj_id)  # None, если не найден
+        obj = await order_crud.get(session, obj_id, for_update=False)  # или None
         items = await order_crud.get_all(session, filters={'is_active': True}, limit=10)
+        obj = await order_crud.get(session, obj_id, for_update=True)
         obj = await order_crud.update(session, obj, payload)  # только переданные поля
         await order_crud.delete(session, obj)
 
@@ -47,6 +48,10 @@ class CRUDBase[ModelT: Base, CreateT: BaseModel, UpdateT: BaseModel]:
     `await session.commit()` на вызывающей стороне. Ошибки БД не глотаются, их переводят
     `src/exceptions/handlers.py`; чтения не логируются, мутации пишут событие
     `{таблица}.{действие}` с `obj_id`.
+
+    Для изменения объекта берите его в той же сессии с `for_update=True`; блокировка
+    живёт до commit, поэтому `update`/`delete` с `commit=False` держат её до коммита
+    вызывающей стороны. `delete` отдельную блокировку не требует.
 
     `get_all` возвращает плоский список без общего количества и сортировки;
     фильтры поддерживают только равенство (`==`) по колонкам модели.
@@ -62,10 +67,16 @@ class CRUDBase[ModelT: Base, CreateT: BaseModel, UpdateT: BaseModel]:
             raise TypeError(f'{cls.__name__}: задайте модель атрибутом model')
 
     async def get(
-        self, session: AsyncSession, obj_id: int | UUID | str
+        self,
+        session: AsyncSession,
+        obj_id: int | UUID | str,
+        *,
+        for_update: bool,
     ) -> ModelT | None:
-        """Возвращает объект по первичному ключу или None, если его нет."""
+        """Возвращает объект по id или None; for_update блокирует строку до commit."""
         query = select(self.model).where(self.model.id == obj_id)
+        if for_update:
+            query = query.with_for_update()
         if self.load_options:
             query = query.options(*self.load_options)
         result = await session.execute(query)
