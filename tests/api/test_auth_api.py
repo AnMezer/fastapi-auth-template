@@ -246,6 +246,10 @@ async def test_refresh_rotates_tokens(
     rotated = response.json()
     assert rotated['access_token'] != tokens['access_token']
     assert rotated['refresh_token'] != tokens['refresh_token']
+    reused = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert reused.status_code == 401
 
 
 async def test_refresh_reuse_revokes_session(

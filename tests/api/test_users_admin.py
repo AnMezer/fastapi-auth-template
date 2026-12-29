@@ -389,6 +389,30 @@ async def test_delete_user_removes_account_and_token(
     assert victim_me.status_code == 401
 
 
+async def test_delete_user_rejects_refresh_token(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Refresh-токен удалённого пользователя больше не принимается."""
+    admin = await user_factory(PRIMARY_USER)
+    victim = await user_factory(SECOND_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    tokens = await login_tokens(client, SECOND_USER)
+
+    response = await client.delete(
+        f'{USERS_PREFIX}/{victim.id}',
+        headers=auth_headers(token_for(fullauth, admin.id)),
+    )
+    refreshed = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+
+    assert response.status_code == 204
+    assert refreshed.status_code == 401
+
+
 async def test_delete_user_unknown_id_returns_404(
     client: AsyncClient,
     adapter: SQLAlchemyAdapter,
