@@ -11,6 +11,8 @@ from fastapi_fullauth.exceptions import (
     UserNotFoundError,
 )
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import (
     IntegrityError,
     InterfaceError,
@@ -36,6 +38,8 @@ _ERRORS: dict[str, Exception] = {
     'operational': OperationalError('SELECT 1', {}, Exception('connection refused')),
     'interface': InterfaceError('SELECT 1', {}, Exception('connection closed')),
     'db': SQLAlchemyError('boom'),
+    'redis': RedisConnectionError('redis down'),
+    'redis_timeout': RedisTimeoutError('redis timeout'),
     'unhandled': RuntimeError('boom'),
     'auth_not_found': UserNotFoundError('no such user'),
     'auth_bad_password': InvalidPasswordError('password is too short'),
@@ -129,6 +133,26 @@ async def test_interface_error_is_503(client: AsyncClient) -> None:
 
     assert response.status_code == 503
     assert response.json() == {'detail': 'Сервис временно недоступен'}
+
+
+async def test_redis_errors_are_503_without_details(
+    client: AsyncClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ошибка и таймаут Redis -> 503 с заглушкой и событием redis.unavailable."""
+    configure_logging(level='INFO', output='console')
+
+    connection = await client.get('/errors/redis')
+    timeout = await client.get('/errors/redis_timeout')
+
+    assert connection.status_code == 503
+    assert connection.json() == {'detail': 'Сервис временно недоступен'}
+    assert 'redis down' not in connection.text
+    assert timeout.status_code == 503
+    assert timeout.json() == {'detail': 'Сервис временно недоступен'}
+    assert 'redis timeout' not in timeout.text
+    output = capsys.readouterr().out
+    assert 'ERROR' in output
+    assert 'redis.unavailable' in output
 
 
 async def test_unhandled_error_is_generic_500(client: AsyncClient) -> None:
