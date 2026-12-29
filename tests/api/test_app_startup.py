@@ -16,17 +16,43 @@ from src.core.logging import configure_logging
 from src.models.user import User
 from tests.data.users import SUPERUSER
 
+EXPECTED_PATHS = {
+    '/api/v1/auth/login',
+    '/api/v1/auth/register',
+    '/api/v1/auth/refresh',
+    '/api/v1/auth/logout',
+    '/api/v1/users/me',
+    '/api/v1/users/all',
+    '/api/v1/users/{user_id}',
+    '/api/v1/users/me/change-password',
+    '/health',
+}
+FORBIDDEN_LIBRARY_PREFIXES = (
+    'profile',
+    'verify',
+    'admin',
+    'sessions',
+    'mfa',
+    'oauth',
+    'passkey',
+)
 
-async def test_only_auth_router_is_mounted(app: FastAPI) -> None:
-    """В приложение подключён только роутер auth."""
-    paths = app.openapi()['paths']
 
-    assert '/api/v1/auth/login' in paths
-    assert '/api/v1/auth/register' in paths
-    assert '/api/v1/auth/refresh' in paths
-    assert '/api/v1/auth/logout' in paths
-    assert '/health' in paths
-    assert not any('profile' in path or 'admin' in path for path in paths)
+@pytest.fixture
+def isolated_lifespan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Заменяет движок и fullauth заглушками: тесты не трогают реальные ресурсы."""
+    monkeypatch.setattr(lifespan_module, 'async_engine', AsyncMock())
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
+
+
+async def test_expected_routers_are_mounted(app: FastAPI) -> None:
+    """Подключены роутеры auth, users и health; остальные роутеры библиотеки - нет."""
+    paths = set(app.openapi()['paths'])
+
+    assert paths >= EXPECTED_PATHS
+    assert not any(
+        f'/{prefix}' in path for path in paths for prefix in FORBIDDEN_LIBRARY_PREFIXES
+    )
 
 
 async def test_app_metadata_from_settings() -> None:
@@ -42,6 +68,7 @@ async def test_lifespan_creates_superuser(
     monkeypatch: pytest.MonkeyPatch,
     app: FastAPI,
     adapter: SQLAlchemyAdapter,
+    isolated_lifespan: None,
 ) -> None:
     """При CREATE_SUPERUSER=True lifespan создаёт суперпользователя."""
     monkeypatch.setattr(settings, 'create_superuser', True)
@@ -61,6 +88,7 @@ async def test_lifespan_skips_existing_superuser(
     monkeypatch: pytest.MonkeyPatch,
     app: FastAPI,
     db_session: AsyncSession,
+    isolated_lifespan: None,
 ) -> None:
     """Повторный запуск lifespan не падает и не создаёт дубликат."""
     monkeypatch.setattr(settings, 'create_superuser', True)
@@ -80,6 +108,7 @@ async def test_lifespan_skips_superuser_when_disabled(
     monkeypatch: pytest.MonkeyPatch,
     app: FastAPI,
     db_session: AsyncSession,
+    isolated_lifespan: None,
 ) -> None:
     """При CREATE_SUPERUSER=False lifespan никого не создаёт."""
     monkeypatch.setattr(settings, 'create_superuser', False)

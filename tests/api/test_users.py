@@ -141,15 +141,24 @@ async def test_users_me_returns_own_profile(
 async def test_users_get_own_id_matches_me(
     client: AsyncClient, fullauth: FullAuth, user_factory: UserFactory
 ) -> None:
-    """GET /users/{свой id} отдаёт то же тело, что /users/me."""
+    """GET /users/{свой id} отдаёт то же точное тело, что /users/me."""
     user = await user_factory(PRIMARY_USER)
     headers = _auth_headers(_token_for(fullauth, user.id))
 
     me = await client.get(f'{USERS_PREFIX}/me', headers=headers)
     own = await client.get(f'{USERS_PREFIX}/{user.id}', headers=headers)
 
+    expected = {
+        'id': str(user.id),
+        'email': PRIMARY_USER.email,
+        'is_active': True,
+        'is_verified': False,
+        'is_superuser': False,
+    }
+    assert me.status_code == 200
     assert own.status_code == 200
-    assert own.json() == me.json()
+    assert me.json() == expected
+    assert own.json() == expected
 
 
 async def test_users_get_other_id_returns_only_id(
@@ -211,7 +220,13 @@ async def test_users_get_other_id_as_superuser_returns_full_profile(
     )
 
     assert response.status_code == 200
-    assert response.json()['email'] == SECOND_USER.email
+    assert response.json() == {
+        'id': str(other.id),
+        'email': SECOND_USER.email,
+        'is_active': True,
+        'is_verified': False,
+        'is_superuser': False,
+    }
 
 
 async def test_users_get_unknown_id_returns_404(
@@ -492,6 +507,7 @@ async def test_users_all_forbidden_for_plain_user(
     )
 
     assert response.status_code == 403
+    assert response.json() == {'detail': 'Not enough permissions'}
 
 
 async def test_users_all_returns_profiles_for_admin(
@@ -537,17 +553,20 @@ async def test_users_all_superuser_pagination(
     everything = await client.get(f'{USERS_PREFIX}/all', headers=headers)
     first = await client.get(f'{USERS_PREFIX}/all?limit=2', headers=headers)
     second = await client.get(f'{USERS_PREFIX}/all?limit=2&offset=2', headers=headers)
+    maximum = await client.get(f'{USERS_PREFIX}/all?limit=100', headers=headers)
 
     assert everything.status_code == 200
-    assert len(everything.json()) == 3
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert maximum.status_code == 200
+    everything_ids = [item['id'] for item in everything.json()]
     first_ids = [item['id'] for item in first.json()]
     second_ids = [item['id'] for item in second.json()]
-    assert len(first_ids) == 2
-    assert len(second_ids) == 1
-    assert not set(first_ids) & set(second_ids)
-    assert set(first_ids) | set(second_ids) == {
-        item['id'] for item in everything.json()
-    }
+    assert len(everything_ids) == 3
+    assert everything_ids == sorted(everything_ids)
+    assert first_ids == everything_ids[:2]
+    assert second_ids == everything_ids[2:]
+    assert [item['id'] for item in maximum.json()] == everything_ids
 
 
 @pytest.mark.parametrize(
@@ -827,6 +846,7 @@ async def test_delete_user_forbidden_for_plain_user(
     )
 
     assert response.status_code == 403
+    assert response.json() == {'detail': 'Not enough permissions'}
 
 
 async def test_delete_user_forbidden_for_admin(
@@ -895,6 +915,7 @@ async def test_delete_user_unknown_id_returns_404(
     )
 
     assert response.status_code == 404
+    assert response.json() == {'detail': 'Пользователь не найден'}
 
 
 async def test_delete_user_self_returns_400(
