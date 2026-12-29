@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 
+from src.core.config import settings
 from src.core.logging import configure_logging
 from src.services import system as system_service
 from src.services.system import ensure_superuser
@@ -60,3 +61,23 @@ async def test_ensure_superuser_logs_failure(
     assert created is False
     assert 'superuser.create_failed' in output
     assert 'Traceback (most recent call last)' in output
+
+
+async def test_ensure_superuser_ignores_password_complexity(
+    adapter: SQLAlchemyAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Пароль суперпользователя при старте не проверяется политикой сложности."""
+    for field in (
+        'password_require_uppercase',
+        'password_require_lowercase',
+        'password_require_digit',
+        'password_require_special',
+    ):
+        monkeypatch.setattr(settings, field, True)
+
+    created = await ensure_superuser(adapter, email=SUPERUSER.email, password='short')
+
+    assert created is True
+    stored = await adapter.get_user_by_email(SUPERUSER.email)
+    assert stored is not None
+    assert stored.is_superuser is True

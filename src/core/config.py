@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(default=30, ge=1)
     jwt_leeway_seconds: int = Field(default=30, ge=0)
     password_min_length: int = Field(default=8, ge=1)
+    password_require_uppercase: bool = False
+    password_require_lowercase: bool = False
+    password_require_digit: bool = False
+    password_require_special: bool = False
 
     # Настройки логирования
     log_level: Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'

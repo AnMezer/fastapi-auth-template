@@ -196,6 +196,30 @@ def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> N
     assert config.RATE_LIMIT_BACKEND == 'memory'
 
 
+def test_password_complexity_env_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PASSWORD_REQUIRE_* читаются из окружения и попадают в валидатор."""
+    env_to_attr = {
+        'PASSWORD_REQUIRE_UPPERCASE': 'password_require_uppercase',
+        'PASSWORD_REQUIRE_LOWERCASE': 'password_require_lowercase',
+        'PASSWORD_REQUIRE_DIGIT': 'password_require_digit',
+        'PASSWORD_REQUIRE_SPECIAL': 'password_require_special',
+    }
+    for env_name, attr_name in env_to_attr.items():
+        monkeypatch.setenv(env_name, 'true')
+        monkeypatch.setattr(settings, attr_name, True)
+    config = _build(db_backend='sqlite')
+    validator = auth_service._password_validator(auth_service._auth_config())
+
+    assert config.password_require_uppercase is True
+    assert config.password_require_lowercase is True
+    assert config.password_require_digit is True
+    assert config.password_require_special is True
+    assert validator.require_uppercase is True
+    assert validator.require_lowercase is True
+    assert validator.require_digit is True
+    assert validator.require_special is True
+
+
 def test_settings_defaults_snapshot() -> None:
     """Дефолты настроек зафиксированы одним снимком."""
     config = _build(db_backend='sqlite')
@@ -218,6 +242,10 @@ def test_settings_defaults_snapshot() -> None:
         'refresh_token_expire_days': config.refresh_token_expire_days,
         'jwt_leeway_seconds': config.jwt_leeway_seconds,
         'password_min_length': config.password_min_length,
+        'password_require_uppercase': config.password_require_uppercase,
+        'password_require_lowercase': config.password_require_lowercase,
+        'password_require_digit': config.password_require_digit,
+        'password_require_special': config.password_require_special,
     } == {
         'create_superuser': False,
         'enable_docs': True,
@@ -236,6 +264,10 @@ def test_settings_defaults_snapshot() -> None:
         'refresh_token_expire_days': 30,
         'jwt_leeway_seconds': 30,
         'password_min_length': 8,
+        'password_require_uppercase': False,
+        'password_require_lowercase': False,
+        'password_require_digit': False,
+        'password_require_special': False,
     }
 
 

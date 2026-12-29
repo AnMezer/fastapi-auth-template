@@ -1,6 +1,7 @@
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from fastapi_fullauth.config import FullAuthConfig
 from fastapi_fullauth.fullauth import FullAuth
+from fastapi_fullauth.validators import PasswordValidator
 
 from src.core.config import settings
 from src.core.db import session_maker
@@ -39,5 +40,22 @@ def _auth_config() -> FullAuthConfig:
     )
 
 
-fullauth = FullAuth(adapter=adapter, config=_auth_config())
+def _password_validator(config: FullAuthConfig) -> PasswordValidator:
+    """Собирает валидатор паролей из настроек и конфига библиотеки."""
+    return PasswordValidator(
+        min_length=settings.password_min_length,
+        max_length=config.PASSWORD_MAX_LENGTH,
+        require_uppercase=settings.password_require_uppercase,
+        require_lowercase=settings.password_require_lowercase,
+        require_digit=settings.password_require_digit,
+        require_special=settings.password_require_special,
+    )
+
+
+_auth_config_value = _auth_config()
+fullauth = FullAuth(
+    adapter=adapter,
+    config=_auth_config_value,
+    password_validator=_password_validator(_auth_config_value),
+)
 users_crud = UserCRUD(adapter=adapter)
