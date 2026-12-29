@@ -57,6 +57,8 @@ uv run python -c "import asyncio; from src.services.users import set_superuser; 
 
 - `GET /api/v1/users/me` - свой профиль; `PATCH` и `DELETE /api/v1/users/me` не поддерживаются: `me` не UUID, ответ 422; `PUT /api/v1/users/me` - 405.
 - `POST /api/v1/users/me/change-password` - смена пароля (`current_password`, `new_password`): 200 и старые сессии завершаются, 400 при неверном текущем, 422 при невалидном новом.
+- Суперпользователь не может снять `is_active` с собственного аккаунта: `PATCH /api/v1/users/{свой_id}` с `is_active=false` даёт 400.
+- `GET /api/v1/users/{user_id}` для чужого профиля обычному пользователю отдаёт `UserPublicRead` только с `id`; схема демонстрационная, под задачу её можно сузить или заменить.
 
 ## Шаг 5. Проверки
 

@@ -1,13 +1,13 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from fastapi_fullauth.fullauth import FullAuth
 from httpx import AsyncClient
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.models.user import UserRole
+from src.models.user import User, UserRole
 from tests.api.users_helpers import (
     AUTH_PREFIX,
     INVALID_USER_UPDATE_PAYLOADS,
@@ -20,6 +20,14 @@ from tests.api.users_helpers import (
 )
 from tests.data.users import PRIMARY_USER, ROLE_ADMIN, SECOND_USER
 from tests.factories import UserFactory
+
+
+async def _stored_user(
+    session_maker: async_sessionmaker[AsyncSession], user_id: UUID
+) -> User | None:
+    """Читает пользователя из свежей сессии для проверки сохранения в БД."""
+    async with session_maker() as session:
+        return await session.scalar(select(User).where(User.id == user_id))
 
 
 async def test_update_user_requires_token(client: AsyncClient) -> None:
@@ -72,6 +80,7 @@ async def test_update_user_changes_fields(
     adapter: SQLAlchemyAdapter,
     fullauth: FullAuth,
     user_factory: UserFactory,
+    session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Суперпользователь меняет email и флаги пользователя."""
     admin = await user_factory(PRIMARY_USER)
@@ -92,6 +101,11 @@ async def test_update_user_changes_fields(
         'is_verified': True,
         'is_superuser': False,
     }
+    stored = await _stored_user(session_maker, other.id)
+    assert stored is not None
+    assert stored.email == 'updated@example.com'
+    assert stored.is_active is False
+    assert stored.is_verified is True
 
 
 async def test_deactivation_revokes_existing_tokens(
@@ -148,16 +162,58 @@ async def test_update_user_unknown_id_returns_404(
     assert response.json() == {'detail': 'Пользователь не найден'}
 
 
+@pytest.mark.parametrize(
+    'payload',
+    (
+        {'is_active': False},
+        {'email': 'self.updated@example.com', 'is_active': False},
+    ),
+    ids=('only-is-active', 'with-email'),
+)
+async def test_update_user_cannot_deactivate_self(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+    session_maker: async_sessionmaker[AsyncSession],
+    payload: dict[str, object],
+) -> None:
+    """Суперпользователь не может снять is_active с собственного аккаунта."""
+    admin = await user_factory(PRIMARY_USER)
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    before = await _stored_user(session_maker, admin.id)
+    assert before is not None
+
+    response = await client.patch(
+        f'{USERS_PREFIX}/{admin.id}',
+        json=payload,
+        headers=auth_headers(token_for(fullauth, admin.id)),
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {'detail': 'Нельзя деактивировать собственный аккаунт'}
+    after = await _stored_user(session_maker, admin.id)
+    assert after is not None
+    assert (after.email, after.is_active, after.is_verified) == (
+        before.email,
+        before.is_active,
+        before.is_verified,
+    )
+
+
 async def test_update_user_duplicate_email_returns_409(
     client: AsyncClient,
     adapter: SQLAlchemyAdapter,
     fullauth: FullAuth,
     user_factory: UserFactory,
+    session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Занятый email при PATCH: 409 от обработчика IntegrityError."""
     admin = await user_factory(PRIMARY_USER)
     other = await user_factory(SECOND_USER)
     await adapter.update_user(admin.id, {'is_superuser': True})
+    before = await _stored_user(session_maker, other.id)
+    assert before is not None
 
     response = await client.patch(
         f'{USERS_PREFIX}/{other.id}',
@@ -166,6 +222,10 @@ async def test_update_user_duplicate_email_returns_409(
     )
 
     assert response.status_code == 409
+    assert response.json() == {'detail': 'Конфликт данных'}
+    after = await _stored_user(session_maker, other.id)
+    assert after is not None
+    assert after.email == before.email
 
 
 @pytest.mark.parametrize('payload', INVALID_USER_UPDATE_PAYLOADS, ids=repr)
@@ -174,12 +234,15 @@ async def test_update_user_rejects_invalid_payload(
     adapter: SQLAlchemyAdapter,
     fullauth: FullAuth,
     user_factory: UserFactory,
+    session_maker: async_sessionmaker[AsyncSession],
     payload: dict[str, object],
 ) -> None:
     """null, пустые строки, нестроковые типы и лишние поля дают 422, а не 500."""
     admin = await user_factory(PRIMARY_USER)
     other = await user_factory(SECOND_USER)
     await adapter.update_user(admin.id, {'is_superuser': True})
+    before = await _stored_user(session_maker, other.id)
+    assert before is not None
 
     response = await client.patch(
         f'{USERS_PREFIX}/{other.id}',
@@ -189,6 +252,13 @@ async def test_update_user_rejects_invalid_payload(
 
     assert response.status_code == 422
     assert isinstance(response.json()['detail'], list)
+    after = await _stored_user(session_maker, other.id)
+    assert after is not None
+    assert (after.email, after.is_active, after.is_verified) == (
+        before.email,
+        before.is_active,
+        before.is_verified,
+    )
 
 
 @pytest.mark.parametrize('body', RAW_INVALID_USER_UPDATE_BODIES, ids=repr)
