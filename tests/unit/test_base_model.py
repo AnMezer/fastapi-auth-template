@@ -105,3 +105,22 @@ async def test_datetime_roundtrip_is_aware_utc(
     assert loaded.created_at == moment
     assert loaded.created_at.tzinfo is UTC
     assert loaded.deleted_at is None
+
+
+async def test_naive_datetime_is_stored_as_utc(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Naive datetime при записи считается UTC и читается aware."""
+    naive = datetime(2026, 1, 2, 3, 4, 5)  # noqa: DTZ001  # наивное время проверяется
+    async with session_maker() as session:
+        event = TimedEvent(title='naive', created_at=naive)
+        session.add(event)
+        await session.commit()
+        event_id = event.id
+
+    async with session_maker() as session:
+        loaded = await session.get(TimedEvent, event_id)
+
+    assert loaded is not None
+    assert loaded.created_at == naive.replace(tzinfo=UTC)
+    assert loaded.created_at.tzinfo is UTC

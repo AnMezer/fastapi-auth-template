@@ -4,7 +4,10 @@ import pytest
 from fastapi import FastAPI, HTTPException, status
 from fastapi_fullauth.exceptions import (
     AuthenticationError,
+    AuthorizationError,
+    FullAuthError,
     InvalidPasswordError,
+    UserAlreadyExistsError,
     UserNotFoundError,
 )
 from httpx import ASGITransport, AsyncClient
@@ -37,6 +40,9 @@ _ERRORS: dict[str, Exception] = {
     'auth_not_found': UserNotFoundError('no such user'),
     'auth_bad_password': InvalidPasswordError('password is too short'),
     'auth_credentials': AuthenticationError('bad credentials'),
+    'auth_exists': UserAlreadyExistsError('email taken'),
+    'auth_forbidden': AuthorizationError('forbidden'),
+    'auth_generic': FullAuthError('generic auth failure'),
 }
 
 
@@ -145,6 +151,22 @@ async def test_fullauth_errors_are_mapped_to_http(client: AsyncClient) -> None:
     assert bad_password.json() == {'detail': 'password is too short'}
     assert credentials.status_code == 401
     assert credentials.headers['WWW-Authenticate'] == 'Bearer'
+
+
+async def test_fullauth_error_branches_are_mapped_to_http(
+    client: AsyncClient,
+) -> None:
+    """UserAlreadyExists -> 409, Authorization -> 403, прочий FullAuthError -> 400."""
+    exists = await client.get('/errors/auth_exists')
+    forbidden = await client.get('/errors/auth_forbidden')
+    generic = await client.get('/errors/auth_generic')
+
+    assert exists.status_code == 409
+    assert exists.json() == {'detail': 'Пользователь уже существует'}
+    assert forbidden.status_code == 403
+    assert forbidden.json() == {'detail': 'Недостаточно прав'}
+    assert generic.status_code == 400
+    assert generic.json() == {'detail': 'Некорректный запрос'}
 
 
 async def test_errors_are_logged_with_events(
