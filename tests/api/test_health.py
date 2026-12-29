@@ -18,6 +18,17 @@ def _test_engine(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(health, 'async_engine', engine)
 
 
+@pytest.fixture(autouse=True)
+def _reset_redis_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Сбрасывает кэш Redis-клиента и счётчики фейка перед каждым тестом."""
+    monkeypatch.setattr(health, '_redis_client', None)
+    monkeypatch.setattr(health, '_redis_url', None)
+    _FakeRedis.created = 0
+    _FakeRedis.last_url = None
+    _FakeRedis.last_kwargs = {}
+    _FakeRedis.last_instance = None
+
+
 class _FailingEngine:
     """Заглушка движка: connect() падает как при недоступной БД."""
 
@@ -30,28 +41,30 @@ class _FakeRedis:
     """Клиент Redis-заглушка."""
 
     fail: bool = False
+    closed: bool = False
+    created: ClassVar[int] = 0
     last_url: ClassVar[str | None] = None
     last_kwargs: ClassVar[dict[str, object]] = {}
+    last_instance: ClassVar['_FakeRedis | None'] = None
 
     @classmethod
     def from_url(cls, url: str, **kwargs: object) -> '_FakeRedis':
         """Возвращает заглушку и запоминает url и таймауты."""
+        cls.created += 1
         cls.last_url = url
         cls.last_kwargs = kwargs
-        return cls()
-
-    async def __aenter__(self) -> '_FakeRedis':
-        """Вход в async with."""
-        return self
-
-    async def __aexit__(self, *args: object) -> None:
-        """Выход из async with: закрывать нечего."""
+        cls.last_instance = cls()
+        return cls.last_instance
 
     async def ping(self) -> bool:
         """Имитирует ответ Redis или ошибку подключения."""
         if self.fail:
             raise RedisConnectionError('connection refused')
         return True
+
+    async def aclose(self) -> None:
+        """Отмечает закрытие клиента."""
+        self.closed = True
 
 
 class _FailingRedis(_FakeRedis):
@@ -155,6 +168,39 @@ async def test_health_ok_when_redis_available(
         'socket_connect_timeout': health.CHECK_TIMEOUT_SECONDS,
         'socket_timeout': health.CHECK_TIMEOUT_SECONDS,
     }
+
+
+async def test_health_reuses_redis_client(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Повторный health-check переиспользует один клиент Redis."""
+    monkeypatch.setattr(settings, 'redis_enabled', True)
+    monkeypatch.setattr(settings, 'redis_password', 'secret')
+    monkeypatch.setattr(health, 'Redis', _FakeRedis)
+
+    first = await client.get('/health')
+    second = await client.get('/health')
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert _FakeRedis.created == 1
+
+
+async def test_close_redis_closes_cached_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """close_redis закрывает созданный клиент и сбрасывает кэш."""
+    monkeypatch.setattr(settings, 'redis_enabled', True)
+    monkeypatch.setattr(settings, 'redis_password', 'secret')
+    monkeypatch.setattr(health, 'Redis', _FakeRedis)
+
+    assert await health.check_redis() is True
+    redis_client = _FakeRedis.last_instance
+    await health.close_redis()
+
+    assert redis_client is not None
+    assert redis_client.closed is True
+    assert health._redis_client is None
 
 
 async def test_health_returns_503_when_redis_unavailable(

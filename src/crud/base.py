@@ -47,6 +47,9 @@ class CRUDBase[ModelT: Base, CreateT: BaseModel, UpdateT: BaseModel]:
     `await session.commit()` на вызывающей стороне. Ошибки БД не глотаются, их переводят
     `src/exceptions/handlers.py`; чтения не логируются, мутации пишут событие
     `{таблица}.{действие}` с `obj_id`.
+
+    `get_all` возвращает плоский список без общего количества и сортировки;
+    фильтры поддерживают только равенство (`==`) по колонкам модели.
     """
 
     model: type[ModelT]

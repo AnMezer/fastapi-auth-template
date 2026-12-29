@@ -24,6 +24,7 @@ def enable_sqlite_foreign_keys(engine: AsyncEngine) -> None:
         dbapi_connection: DBAPIConnection,
         connection_record: ConnectionPoolEntry,
     ) -> None:
+        """Включает PRAGMA foreign_keys при подключении к SQLite."""
         cursor = dbapi_connection.cursor()
         cursor.execute('PRAGMA foreign_keys=ON')
         cursor.close()

@@ -12,11 +12,10 @@ from src.api.dependencies import (
     is_staff,
 )
 from src.core.db import DBSession
-from src.crud.users import users_crud
 from src.exceptions.users import UserNotFoundError
 from src.models.user import User
 from src.schemas.user import UserPublicRead, UserRead, UserUpdate
-from src.services.auth import fullauth
+from src.services.auth import fullauth, users_crud
 
 # Ручки пользователя под префиксом /users; версию API добавляет main_router.
 router = APIRouter(prefix='/users', tags=['Users'])
@@ -98,5 +97,8 @@ router.add_api_route(
     response_model=_change_password.response_model,
     status_code=_change_password.status_code,
     description=_change_password.description,
+    summary=_change_password.summary,
+    responses=_change_password.responses,
+    openapi_extra=_change_password.openapi_extra,
     name='change_password',
 )

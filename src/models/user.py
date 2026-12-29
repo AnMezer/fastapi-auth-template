@@ -10,18 +10,20 @@ from src.core.base_model import PreBase
 
 
 class RefreshToken(RefreshTokenMixin, PreBase):
-    pass
+    """Refresh-токен пользователя (поля из RefreshTokenMixin)."""
 
 
 class Role(RoleMixin, PreBase):
-    pass
+    """Роль пользователя (поля из RoleMixin)."""
 
 
 class UserRole(UserRoleMixin, PreBase):
-    pass
+    """Связь пользователя с ролью (поля из UserRoleMixin)."""
 
 
 class User(UserMixin, PreBase):
+    """Пользователь: поля из UserMixin, роли и refresh-токены."""
+
     # UserMixin: id, email, hashed_password, is_active, is_verified,
     # is_superuser, created_at
 
