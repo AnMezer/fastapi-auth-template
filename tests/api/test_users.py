@@ -3,8 +3,12 @@ from uuid import uuid4
 import pytest
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from fastapi_fullauth.fullauth import FullAuth
+from fastapi_fullauth.types import CreateUserSchema
 from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.models.user import UserRole
 from tests.data.users import (
     PRIMARY_USER,
     ROLE_ADMIN,
@@ -569,6 +573,38 @@ async def test_users_all_superuser_pagination(
     assert [item['id'] for item in maximum.json()] == everything_ids
 
 
+async def test_users_all_default_limit_and_offset_past_end(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Без limit отдаётся 50 записей, offset за пределами списка даёт пустой массив."""
+    admin = await user_factory(PRIMARY_USER)
+    for index in range(50):
+        await adapter.create_user(
+            CreateUserSchema(
+                email=f'bulk{index}@example.com',
+                password=PRIMARY_USER.password,
+            ),
+            hashed_password='not-a-real-hash',
+        )
+    await adapter.update_user(admin.id, {'is_superuser': True})
+    headers = _auth_headers(_token_for(fullauth, admin.id))
+
+    everything = await client.get(f'{USERS_PREFIX}/all?limit=100', headers=headers)
+    default_page = await client.get(f'{USERS_PREFIX}/all', headers=headers)
+    past_end = await client.get(f'{USERS_PREFIX}/all?offset=51', headers=headers)
+
+    assert everything.status_code == 200
+    assert default_page.status_code == 200
+    assert past_end.status_code == 200
+    everything_ids = [item['id'] for item in everything.json()]
+    assert len(everything_ids) == 51
+    assert [item['id'] for item in default_page.json()] == everything_ids[:50]
+    assert past_end.json() == []
+
+
 @pytest.mark.parametrize(
     'params',
     ({'limit': 0}, {'limit': 101}, {'offset': -1}, {'limit': 'abc'}),
@@ -873,19 +909,28 @@ async def test_delete_user_removes_account_and_token(
     adapter: SQLAlchemyAdapter,
     fullauth: FullAuth,
     user_factory: UserFactory,
+    db_session: AsyncSession,
 ) -> None:
-    """Суперпользователь удаляет другого: 204, профиль 404, токен удалённого 401."""
+    """Суперпользователь удаляет другого: 204, профиль 404, токен 401, роли удалены."""
     admin = await user_factory(PRIMARY_USER)
     victim = await user_factory(SECOND_USER)
     await adapter.update_user(admin.id, {'is_superuser': True})
+    await adapter.assign_role(victim.id, ROLE_ADMIN)
+    victim_roles_query = (
+        select(func.count()).select_from(UserRole).where(UserRole.user_id == victim.id)
+    )
 
+    assigned = await db_session.scalar(victim_roles_query)
     response = await client.delete(
         f'{USERS_PREFIX}/{victim.id}',
         headers=_auth_headers(_token_for(fullauth, admin.id)),
     )
+    remaining = await db_session.scalar(victim_roles_query)
 
+    assert assigned == 1
     assert response.status_code == 204
     assert response.content == b''
+    assert remaining == 0
 
     deleted = await client.get(
         f'{USERS_PREFIX}/{victim.id}',

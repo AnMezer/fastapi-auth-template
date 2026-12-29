@@ -180,6 +180,21 @@ async def test_load_options_preloads_relation(
         assert [note.body for note in loaded.notes] == ['заметка']
 
 
+async def test_load_options_applies_to_get_all(
+    db_session: AsyncSession, session_maker: async_sessionmaker[AsyncSession]
+) -> None:
+    """load_options предзагружает связь и в get_all, а не только в get."""
+    created = await _ItemCRUD().create(db_session, _ItemCreate(title='Список'))
+    db_session.add(_Note(item_id=created.id, body='заметка'))
+    await db_session.commit()
+
+    async with session_maker() as loaded_session:
+        items = await _ItemWithNotesCRUD().get_all(loaded_session)
+
+        assert [item.title for item in items] == ['Список']
+        assert [note.body for note in items[0].notes] == ['заметка']
+
+
 async def test_integrity_error_propagates(db_session: AsyncSession) -> None:
     """IntegrityError (дубль уникального поля) не глотается внутри CRUD."""
     crud = _ItemCRUD()

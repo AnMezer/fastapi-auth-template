@@ -1,7 +1,9 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 
 from src.core import db
@@ -21,6 +23,49 @@ def _patch_db_settings(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> 
     for name, value in overrides.items():
         setattr(stub, name, value)
     monkeypatch.setattr(db, 'settings', stub)
+
+
+class _FakeSession:
+    """Сессия-шпион: запоминает вызов rollback."""
+
+    def __init__(self) -> None:
+        """Инициализирует флаг отката."""
+        self.rolled_back = False
+
+    async def rollback(self) -> None:
+        """Отмечает откат транзакции."""
+        self.rolled_back = True
+
+
+class _FakeSessionContext:
+    """Асинхронный контекст фейковой сессии для get_session."""
+
+    def __init__(self, session: _FakeSession) -> None:
+        """Запоминает сессию для выдачи из __aenter__."""
+        self._session = session
+
+    async def __aenter__(self) -> _FakeSession:
+        """Возвращает сессию."""
+        return self._session
+
+    async def __aexit__(self, *args: object) -> None:
+        """Выход из контекста без подавления ошибок."""
+
+
+async def test_get_session_rolls_back_on_sqlalchemy_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SQLAlchemyError внутри get_session откатывает сессию и пробрасывается."""
+    session = _FakeSession()
+    monkeypatch.setattr(db, 'session_maker', lambda: _FakeSessionContext(session))
+    session_scope = asynccontextmanager(db.get_session)
+
+    with pytest.raises(SQLAlchemyError, match='boom'):
+        async with session_scope() as value:
+            assert value is session
+            raise SQLAlchemyError('boom')
+
+    assert session.rolled_back is True
 
 
 def test_postgres_engine_applies_pool_settings(

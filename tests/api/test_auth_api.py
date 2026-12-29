@@ -1,5 +1,7 @@
 """API-тесты аутентификации через FastAPI (HTTP-клиент поверх ASGI)."""
 
+import asyncio
+
 import pytest
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from fastapi_fullauth.core.crypto import averify_password
@@ -15,6 +17,7 @@ from tests.data.users import (
     INVALID_EMAILS,
     INVALID_PASSWORDS,
     PRIMARY_USER,
+    SECOND_USER,
     UNKNOWN_EMAIL,
     WRONG_PASSWORD,
     UserData,
@@ -232,6 +235,96 @@ async def test_refresh_without_token_returns_401(client: AsyncClient) -> None:
     response = await client.post(f'{AUTH_PREFIX}/refresh', json={})
 
     assert response.status_code == 401
+
+
+async def test_token_type_is_enforced(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Refresh-токен не пускает в /users/me, access-токен не принимается на /refresh."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+
+    me = await client.get(
+        '/api/v1/users/me',
+        headers={'Authorization': f'Bearer {tokens["refresh_token"]}'},
+    )
+    refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['access_token']}
+    )
+
+    assert me.status_code == 401
+    assert refresh.status_code == 401
+
+
+async def test_concurrent_refresh_has_single_winner(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Два одновременных refresh одним токеном: один 200, второй 401, семья отозвана."""
+    await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+    body = {'refresh_token': tokens['refresh_token']}
+
+    responses = await asyncio.gather(
+        client.post(f'{AUTH_PREFIX}/refresh', json=body),
+        client.post(f'{AUTH_PREFIX}/refresh', json=body),
+    )
+
+    assert sorted(response.status_code for response in responses) == [200, 401]
+    winner = next(response for response in responses if response.status_code == 200)
+    after_race = await client.post(
+        f'{AUTH_PREFIX}/refresh',
+        json={'refresh_token': winner.json()['refresh_token']},
+    )
+    assert after_race.status_code == 401
+
+
+async def test_logout_rejects_another_user_refresh_token(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Чужой refresh при logout по access без family_id не отзывает чужую сессию."""
+    caller = await user_factory(PRIMARY_USER)
+    await user_factory(SECOND_USER)
+    other_tokens = await _login_tokens(client, SECOND_USER)
+    caller_access = fullauth.token_engine.create_access_token(user_id=str(caller.id))
+
+    logout = await client.post(
+        f'{AUTH_PREFIX}/logout',
+        headers={'Authorization': f'Bearer {caller_access}'},
+        json={'refresh_token': other_tokens['refresh_token']},
+    )
+    assert logout.status_code == 204
+
+    other_refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh',
+        json={'refresh_token': other_tokens['refresh_token']},
+    )
+    assert other_refresh.status_code == 200
+    me = await client.get(
+        '/api/v1/users/me',
+        headers={'Authorization': f'Bearer {caller_access}'},
+    )
+    assert me.status_code == 401
+
+
+async def test_logout_with_own_refresh_fallback_revokes_session(
+    client: AsyncClient, user_factory: UserFactory
+) -> None:
+    """Access без family_id плюс свой refresh: fallback-ветка отзывает семью."""
+    user = await user_factory(PRIMARY_USER)
+    tokens = await _login_tokens(client, PRIMARY_USER)
+    access = fullauth.token_engine.create_access_token(user_id=str(user.id))
+
+    logout = await client.post(
+        f'{AUTH_PREFIX}/logout',
+        headers={'Authorization': f'Bearer {access}'},
+        json={'refresh_token': tokens['refresh_token']},
+    )
+    assert logout.status_code == 204
+
+    refresh = await client.post(
+        f'{AUTH_PREFIX}/refresh', json={'refresh_token': tokens['refresh_token']}
+    )
+    assert refresh.status_code == 401
 
 
 async def test_logout_by_access_token_revokes_session(

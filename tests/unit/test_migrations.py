@@ -4,10 +4,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Connection, make_url
+from sqlalchemy.ext.asyncio import create_async_engine
 
 import src.models
 from src.core.base_model import PreBase
+from src.core.config import settings
 
 ROOT = Path(__file__).resolve().parents[2]
 AUTH_TABLES = {
@@ -16,6 +20,8 @@ AUTH_TABLES = {
     'fullauth_refresh_tokens',
     'fullauth_user_roles',
 }
+TEMP_DB_CREATE = 'CREATE DATABASE migrations_check'
+TEMP_DB_DROP = 'DROP DATABASE IF EXISTS migrations_check WITH (FORCE)'
 
 
 def _run_alembic(
@@ -39,6 +45,26 @@ def _run_alembic(
         text=True,
         check=False,
     )
+
+
+def _table_names(connection: Connection) -> set[str]:
+    """Возвращает множество имён таблиц в соединении SQLAlchemy."""
+    return set(inspect(connection).get_table_names())
+
+
+def _postgres_env(database_url: str) -> dict[str, str]:
+    """Переменные окружения Alembic для временной базы в тестовом Postgres."""
+    url = make_url(database_url)
+    return {
+        'DB_BACKEND': 'postgres',
+        'POSTGRES_SERVER': url.host or 'localhost',
+        'POSTGRES_OUTER_PORT': str(url.port or 5432),
+        'POSTGRES_USER': url.username or '',
+        'POSTGRES_PASSWORD': url.password or '',
+        'POSTGRES_DB': 'migrations_check',
+        'REDIS_ENABLED': 'false',
+        'CREATE_SUPERUSER': 'false',
+    }
 
 
 def test_upgrade_head_creates_all_tables(tmp_path: Path) -> None:
@@ -72,6 +98,70 @@ def test_upgrade_head_matches_models(tmp_path: Path) -> None:
 
     check = _run_alembic(db_path, 'check')
     assert check.returncode == 0, check.stdout + check.stderr
+
+
+def test_downgrade_base_drops_auth_tables_and_upgrade_restores(tmp_path: Path) -> None:
+    """alembic downgrade base убирает таблицы auth, повторный upgrade их возвращает."""
+    db_path = tmp_path / 'migrations.sqlite3'
+    upgrade = _run_alembic(db_path, 'upgrade', 'head')
+    assert upgrade.returncode == 0, upgrade.stderr
+
+    downgrade = _run_alembic(db_path, 'downgrade', 'base')
+    assert downgrade.returncode == 0, downgrade.stdout + downgrade.stderr
+
+    engine = create_engine(f'sqlite:///{db_path}')
+    try:
+        downgraded_tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    assert not AUTH_TABLES & downgraded_tables
+
+    restored = _run_alembic(db_path, 'upgrade', 'head')
+    assert restored.returncode == 0, restored.stderr
+    engine = create_engine(f'sqlite:///{db_path}')
+    try:
+        restored_tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    assert restored_tables >= AUTH_TABLES
+
+
+async def test_postgres_migrations_upgrade_check_and_downgrade(
+    test_db_url: str,
+) -> None:
+    """В Postgres миграции создают схему, alembic check чист, downgrade её убирает."""
+    if settings.db_backend != 'postgres':
+        pytest.skip('миграции на Postgres проверяются только в postgres-режиме')
+
+    admin_engine = create_async_engine(test_db_url, isolation_level='AUTOCOMMIT')
+    env = _postgres_env(test_db_url)
+    temp_url = make_url(test_db_url).set(database='migrations_check')
+    try:
+        async with admin_engine.connect() as connection:
+            await connection.execute(text(TEMP_DB_DROP))
+            await connection.execute(text(TEMP_DB_CREATE))
+
+        upgrade = _run_alembic(None, 'upgrade', 'head', extra_env=env)
+        assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+        check = _run_alembic(None, 'check', extra_env=env)
+        assert check.returncode == 0, check.stdout + check.stderr
+        downgrade = _run_alembic(None, 'downgrade', 'base', extra_env=env)
+        assert downgrade.returncode == 0, downgrade.stdout + downgrade.stderr
+
+        temp_engine = create_async_engine(
+            temp_url.render_as_string(hide_password=False)
+        )
+        try:
+            async with temp_engine.connect() as connection:
+                tables = await connection.run_sync(_table_names)
+        finally:
+            await temp_engine.dispose()
+
+        assert not AUTH_TABLES & tables
+    finally:
+        async with admin_engine.connect() as connection:
+            await connection.execute(text(TEMP_DB_DROP))
+        await admin_engine.dispose()
 
 
 def test_offline_migrations_accept_percent_encoded_password() -> None:

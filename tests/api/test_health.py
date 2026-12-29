@@ -1,3 +1,4 @@
+import asyncio
 from typing import ClassVar
 
 import pytest
@@ -66,6 +67,41 @@ class _ForbiddenRedis:
     def from_url(cls, url: str, **kwargs: object) -> object:
         """Падает, если health-check пытается создать клиент Redis."""
         raise AssertionError('Redis client must not be created')
+
+
+class _SlowConnection:
+    """Соединение-заглушка: execute висит дольше таймаута health-check."""
+
+    async def __aenter__(self) -> '_SlowConnection':
+        """Возвращает само соединение."""
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        """Выход из контекста без подавления ошибок."""
+
+    async def execute(self, statement: object) -> None:
+        """Имитирует зависший запрос к БД."""
+        await asyncio.sleep(30)
+
+
+class _SlowEngine:
+    """Движок-заглушка: connect возвращает зависшее соединение."""
+
+    def connect(self) -> _SlowConnection:
+        """Возвращает соединение, которое зависает на execute."""
+        return _SlowConnection()
+
+
+class _SlowRedis(_FakeRedis):
+    """Клиент Redis-заглушка: PING висит дольше таймаута health-check."""
+
+    async def ping(self) -> bool:
+        """Имитирует зависший PING."""
+        await asyncio.sleep(30)
+        return True
+
+
+SLOW_TIMEOUT_SECONDS = 0.05
 
 
 async def test_health_ok_when_db_available(
@@ -140,6 +176,45 @@ async def test_health_returns_503_when_redis_unavailable(
 
     output = capsys.readouterr().out
     assert 'ERROR' in output
+    assert 'health.redis_unavailable' in output
+
+
+async def test_health_returns_503_when_db_check_times_out(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Зависшая проверка БД обрывается по таймауту: 503 и событие db_unavailable."""
+    configure_logging(level='INFO', output='console')
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+    monkeypatch.setattr(health, 'async_engine', _SlowEngine())
+    monkeypatch.setattr(health, 'CHECK_TIMEOUT_SECONDS', SLOW_TIMEOUT_SECONDS)
+
+    response = await client.get('/health')
+
+    assert response.status_code == 503
+    assert response.json() == {'status': 'unavailable'}
+    output = capsys.readouterr().out
+    assert 'health.db_unavailable' in output
+
+
+async def test_health_returns_503_when_redis_check_times_out(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Зависший PING обрывается по таймауту: 503 и событие redis_unavailable."""
+    configure_logging(level='INFO', output='console')
+    monkeypatch.setattr(settings, 'redis_enabled', True)
+    monkeypatch.setattr(settings, 'redis_password', 'secret')
+    monkeypatch.setattr(health, 'Redis', _SlowRedis)
+    monkeypatch.setattr(health, 'CHECK_TIMEOUT_SECONDS', SLOW_TIMEOUT_SECONDS)
+
+    response = await client.get('/health')
+
+    assert response.status_code == 503
+    assert response.json() == {'status': 'unavailable'}
+    output = capsys.readouterr().out
     assert 'health.redis_unavailable' in output
 
 

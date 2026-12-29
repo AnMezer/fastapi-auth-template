@@ -8,8 +8,13 @@ from fastapi_fullauth.fullauth import FullAuth
 from fastapi_fullauth.types import UserSchema
 from httpx import ASGITransport, AsyncClient, Response
 
-from src.api.dependencies import current_staff, current_superuser, current_user
-from tests.data.users import PRIMARY_USER, ROLE_ADMIN, SECOND_USER
+from src.api.dependencies import (
+    current_staff,
+    current_superuser,
+    current_user,
+    is_staff,
+)
+from tests.data.users import PRIMARY_USER, ROLE_ADMIN, ROLE_USER, SECOND_USER
 from tests.factories import UserFactory
 
 
@@ -91,6 +96,23 @@ async def test_plain_user_is_forbidden_for_staff_and_superuser(
 
     assert (await _get(client, '/staff', token)).status_code == 403
     assert (await _get(client, '/superuser', token)).status_code == 403
+
+
+async def test_user_role_is_not_staff(
+    client: AsyncClient,
+    adapter: SQLAlchemyAdapter,
+    fullauth: FullAuth,
+    user_factory: UserFactory,
+) -> None:
+    """Роль user не делает пользователя персоналом: is_staff False и /staff даёт 403."""
+    user = await user_factory(PRIMARY_USER)
+    await adapter.assign_role(user.id, ROLE_USER)
+    token = _token_for(fullauth, user.id)
+    stored = await adapter.get_user_by_id(user.id)
+    assert stored is not None
+
+    assert await is_staff(stored) is False
+    assert (await _get(client, '/staff', token)).status_code == 403
 
 
 async def test_admin_role_passes_staff_route_only(
