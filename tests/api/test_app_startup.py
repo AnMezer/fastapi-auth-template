@@ -194,6 +194,20 @@ async def test_lifespan_closes_fullauth(monkeypatch: pytest.MonkeyPatch) -> None
     fake_fullauth.aclose.assert_awaited_once()
 
 
+async def test_lifespan_closes_health_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """При выходе из lifespan закрывается переиспользуемый клиент Redis health-check."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    monkeypatch.setattr(lifespan_module, 'async_engine', AsyncMock())
+    monkeypatch.setattr(lifespan_module, 'fullauth', AsyncMock())
+    fake_close = AsyncMock()
+    monkeypatch.setattr(lifespan_module, 'close_redis', fake_close)
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    fake_close.assert_awaited_once()
+
+
 async def test_lifespan_warns_on_demo_secret_key(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from src.core.config import DEMO_SECRET_KEY, settings
 from src.core.db import async_engine
+from src.core.health import close_redis
 from src.core.logging import get_logger
 from src.services.auth import adapter, fullauth
 from src.services.system import ensure_superuser
@@ -36,4 +37,5 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         yield
     finally:
         await fullauth.aclose()
+        await close_redis()
         await async_engine.dispose()

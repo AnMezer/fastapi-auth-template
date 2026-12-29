@@ -13,6 +13,30 @@ logger = get_logger(__name__)
 CHECK_TIMEOUT_SECONDS = 3.0
 
 _DB_CHECK_QUERY = text('SELECT 1')
+_redis_client: Redis | None = None
+_redis_url: str | None = None
+
+
+def _get_redis_client(redis_url: str) -> Redis:
+    """Возвращает переиспользуемый клиент Redis для заданного URL."""
+    global _redis_client, _redis_url
+    if _redis_client is None or _redis_url != redis_url:
+        _redis_client = Redis.from_url(
+            redis_url,
+            socket_connect_timeout=CHECK_TIMEOUT_SECONDS,
+            socket_timeout=CHECK_TIMEOUT_SECONDS,
+        )
+        _redis_url = redis_url
+    return _redis_client
+
+
+async def close_redis() -> None:
+    """Закрывает переиспользуемый клиент Redis, если он создан."""
+    global _redis_client, _redis_url
+    if _redis_client is not None:
+        await _redis_client.aclose()
+    _redis_client = None
+    _redis_url = None
 
 
 async def check_database() -> bool:
@@ -37,12 +61,7 @@ async def check_redis() -> bool:
 
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
-            async with Redis.from_url(
-                redis_url,
-                socket_connect_timeout=CHECK_TIMEOUT_SECONDS,
-                socket_timeout=CHECK_TIMEOUT_SECONDS,
-            ) as client:
-                await client.ping()
+            await _get_redis_client(redis_url).ping()
     except Exception:
         logger.exception(
             'Проверка Redis не прошла', extra={'event': 'health.redis_unavailable'}

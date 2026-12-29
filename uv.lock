@@ -594,6 +594,7 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "asyncpg" },
+    { name = "email-validator" },
     { name = "fastapi", extra = ["standard"] },
     { name = "fastapi-fullauth", extra = ["redis", "sqlalchemy"] },
     { name = "pydantic-settings" },
@@ -604,7 +605,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pre-commit" },
     { name = "pyright" },
     { name = "pytest" },
@@ -619,6 +619,7 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "asyncpg", specifier = ">=0.32.0" },
+    { name = "email-validator", specifier = ">=2.4.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.167.0" },
     { name = "fastapi-fullauth", extras = ["redis", "sqlalchemy"], specifier = ">=0.18.0,<0.19" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -629,7 +630,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },

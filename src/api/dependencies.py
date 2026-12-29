@@ -5,7 +5,7 @@ from fastapi_fullauth.dependencies import current_user as fullauth_current_user
 from fastapi_fullauth.exceptions import FORBIDDEN_EXCEPTION
 from fastapi_fullauth.types import UserSchema
 
-from src.crud.users import users_crud
+from src.services.auth import users_crud
 
 # Старшая роль в иерархии: суперпользователь (флаг) > admin > user.
 ROLE_ADMIN = 'admin'

@@ -2,6 +2,8 @@
 
 Скопируй `infra/.env.example` в `infra/.env` и правь только его. `infra/.env` в git не коммитится, `infra/.env.example` - пример с демо-значениями; новый ключ добавляй в оба файла. `DATABASE_URL` и `REDIS_URL` не задаются: приложение собирает их из `POSTGRES_*` и `REDIS_*`.
 
+`TITLE`, `VERSION`, `DESCRIPTION` - необязательные метаданные приложения и OpenAPI (по умолчанию из `Settings`).
+
 ## Режим БД
 
 - `DB_BACKEND` - какую БД использовать: `postgres` или `sqlite`.
@@ -25,7 +27,7 @@
 
 ## Redis (опционально)
 
-- `REDIS_ENABLED` - `True` включает Redis для blacklist, lockout и rate limit, `False` оставляет in-memory.
+- `REDIS_ENABLED` - `True` включает Redis для blacklist, lockout и rate limit, `False` оставляет in-memory; при нескольких воркерах нужен `True`, иначе состояние у каждого процесса свое.
 - `REDIS_PASSWORD` - пароль Redis, обязателен при `REDIS_ENABLED=True`.
 - `REDIS_SERVER` - адрес Redis для приложения (`localhost`, если приложение на хосте).
 - `REDIS_OUTER_PORT` - порт Redis на хосте (в контейнере 6379).
@@ -36,18 +38,18 @@
 
 ## Авторизация
 
-- `SECRET_KEY` - ключ подписи JWT, длинная случайная строка (от 32 символов), в проде свой; сгенерировать: `uv run fullauth secret`. Демо-значение из примера при старте пишет предупреждение `config.demo_secret_key`.
+- `SECRET_KEY` - ключ подписи JWT, случайные 32+ байта, в проде свой; сгенерировать: `uv run fullauth secret`. Демо-значение из примера при старте пишет предупреждение `config.demo_secret_key`.
 - `JWT_ISSUER` - `iss` в токенах; токены с чужим `iss` отклоняются.
 - `JWT_AUDIENCE` - `aud` в токенах; токены с чужим `aud` отклоняются.
 - `ACCESS_TOKEN_EXPIRE_MINUTES` - срок жизни access-токена в минутах (по умолчанию 30).
 - `REFRESH_TOKEN_EXPIRE_DAYS` - срок жизни refresh-токена в днях (30).
 - `JWT_LEEWAY_SECONDS` - допуск по времени при проверке JWT в секундах (30; 0 отключает допуск).
 - `PASSWORD_MIN_LENGTH` - минимальная длина пароля (8); короткие пароли отклоняются при регистрации и смене пароля.
-- `FULLAUTH_*` тоже работают: `FullAuthConfig` читает их из окружения, но перечисленные выше поля передаются явно и имеют приоритет.
+- Остальные переменные `FULLAUTH_*` опциональны: `FullAuthConfig` читает их из окружения и файла `.env` в текущей директории, но перечисленные выше поля передаются явно и имеют приоритет.
 
 ## API
 
-- `ENABLE_DOCS` - `True` включает `/docs`, `/redoc`, `/openapi.json`, `False` выключает (в проде `False`).
+- `ENABLE_DOCS` - `True` включает `/docs`, `/redoc`, `/openapi.json`, `False` выключает; в проде `False`.
 - `API_PREFIX` - префикс бизнес-ручек (по умолчанию `/api/v1`), `/health` остаётся в корне; должен начинаться с `/` и не заканчиваться на `/`.
 - `ALLOWED_ORIGINS` - разрешённые CORS-origin: через запятую или JSON-списком, пусто - CORS выключен. Каждый элемент вида `http://host[:port]` или `https://host[:port]` без пути; `*` и пути отклоняются при старте.
 

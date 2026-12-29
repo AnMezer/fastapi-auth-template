@@ -3,7 +3,7 @@ from uuid import uuid4
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.crud.users import users_crud
+from src.services.auth import users_crud
 from tests.data.users import PRIMARY_USER, ROLE_ADMIN, SECOND_USER, SUPERUSER
 from tests.factories import UserFactory
 

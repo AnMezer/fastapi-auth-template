@@ -30,6 +30,16 @@ logger = get_logger(__name__)
 _INTERNAL_ERROR_MESSAGE = 'Внутренняя ошибка сервера'
 _CONFLICT_MESSAGE = 'Конфликт данных'
 _UNAVAILABLE_MESSAGE = 'Сервис временно недоступен'
+_SECRET_FIELDS = frozenset(
+    {
+        'password',
+        'current_password',
+        'new_password',
+        'refresh_token',
+        'access_token',
+        'token',
+    }
+)
 
 
 def _request_fields(request: Request) -> dict[str, object]:
@@ -81,11 +91,26 @@ def _json_safe(value: object) -> object:
     return value
 
 
+def _hide_secret_inputs(details: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Убирает input из деталей 422 для полей с паролями и токенами."""
+    hidden: list[dict[str, object]] = []
+    for detail in details:
+        loc = detail.get('loc')
+        if isinstance(loc, tuple | list) and any(
+            str(part) in _SECRET_FIELDS for part in loc
+        ):
+            detail = {key: value for key, value in detail.items() if key != 'input'}
+        hidden.append(detail)
+    return hidden
+
+
 async def validation_error_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     """422 FastAPI с безопасной сериализацией деталей (NaN/Infinity в input)."""
-    details = _json_safe(jsonable_encoder(exc.errors()))
+    details = _json_safe(
+        jsonable_encoder(_hide_secret_inputs(exc.errors()))  # type: ignore[arg-type]
+    )
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={'detail': details},

@@ -53,15 +53,20 @@ uv run python -c "import asyncio; from src.services.users import set_superuser; 
 - Можно сначала зарегистрировать пользователя через `POST /api/v1/auth/register`, затем выдать роль из консоли теми же командами.
 - Несуществующий id даёт `UserNotFoundError`, некорректная строка id - `ValueError`; сервис пишет события `user.created`, `user.role_assigned`, `user.superuser_updated`.
 
-## Шаг 4. Проверки
+## Шаг 4. Профиль и пароль
+
+- `GET /api/v1/users/me` - свой профиль; `PATCH` и `DELETE /api/v1/users/me` не поддерживаются: `me` не UUID, ответ 422; `PUT /api/v1/users/me` - 405.
+- `POST /api/v1/users/me/change-password` - смена пароля (`current_password`, `new_password`): 200 и старые сессии завершаются, 400 при неверном текущем, 422 при невалидном новом.
+
+## Шаг 5. Проверки
 
 Тесты, линтеры, pre-commit, миграции и CI описаны в [DEV.md](DEV.md).
 
-## Шаг 5. Своя ручка и сущность
+## Шаг 6. Своя ручка и сущность
 
 - Ручка: создай router в `src/api/endpoints/` и подключи его в `main_router` (`src/api/endpoints/__init__.py`).
 - Сущность: модель от `Base` (`src/core/base_model.py`) в `src/models/`, экспорт модели в `src/models/__init__.py` (иначе Alembic её не увидит), схемы в `src/schemas/`, CRUD от `CRUDBase` (`src/crud/base.py`), затем `uv run alembic revision --autogenerate -m "..."`.
-- Тесты: happy path и хотя бы одна ошибка (`tests/api/` для HTTP, `tests/unit/` для внутренностей).
+- Тесты: happy path и ошибка; для нового функционала API - два набора: HTTP-контракт и проверка сохранения напрямую в БД, плюс невалидные входы по умолчанию (NaN/null/пустые/нестроковые/лишние поля/битый JSON) с 4xx и без побочных эффектов.
 
 ## Структура
 

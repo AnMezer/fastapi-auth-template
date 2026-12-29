@@ -178,6 +178,27 @@ async def test_login_ignores_extra_fields(
     assert response.json()['user']['is_superuser'] is False
 
 
+async def test_validation_error_hides_secret_input(client: AsyncClient) -> None:
+    """422 не возвращает input для пароля и других секретных полей."""
+    secret = 'SecretPassword123'
+
+    response = await client.post(
+        f'{AUTH_PREFIX}/login',
+        json={'email': PRIMARY_USER.email, 'password': [secret]},
+    )
+
+    assert response.status_code == 422
+    detail = response.json()['detail']
+    password_errors = [
+        item
+        for item in detail
+        if any(part == 'password' for part in item.get('loc', []))
+    ]
+    assert password_errors
+    assert all('input' not in item for item in password_errors)
+    assert secret not in response.text
+
+
 @pytest.mark.parametrize(
     'payload',
     ({}, {'refresh_token': None}, {'refresh_token': 'nonsense'}),

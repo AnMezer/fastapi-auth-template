@@ -4,9 +4,10 @@
 
 - `uv run pytest` - весь набор; в режиме `postgres` Testcontainers сам поднимает Postgres в Docker.
 - `DB_BACKEND=sqlite uv run pytest` - то же без Docker (база во временной папке).
-- `uv run pytest -q --cov=src --cov-report=term-missing` - прогон с покрытием.
+- `uv run pytest -q --cov=src --cov-report=term-missing` - прогон с покрытием; порог в `[tool.coverage.report] fail_under = 80`, фактическое покрытие около 99%.
 - Redis тестам не нужен: blacklist, lockout и rate limit подменяются in-memory, таблицы `fullauth_*` чистятся перед каждым тестом.
 - `tests/unit/` - прямые тесты внутренностей, `tests/api/` - HTTP-тесты через ASGI.
+- По умолчанию тесты ручек и работы с БД проверяют невалидные входы (NaN/Infinity, null, пустые строки, нестроковые типы, лишние и слишком длинные значения, битый JSON) и отсутствие побочных эффектов; новый функционал API покрывается через HTTP и проверкой сохранения напрямую в БД.
 
 ## Линтеры и типы
 
@@ -20,6 +21,11 @@
 - Прогнать вручную по всем файлам: `uv run pre-commit run --all-files`.
 - Хуки: `ruff check --fix`, `ruff format`, `pyright`; тесты в хуки не входят.
 
+## Docker
+
+- Запуск сервисов из профилей: `docker compose -f infra/docker-compose.yml up -d`.
+- Остановка: `docker compose -f infra/docker-compose.yml down`; команда `down -v` удаляет тома `pgdata` и `redisdata` вместе с локальными данными, не используйте ее.
+
 ## Миграции
 
 - Применить: `uv run alembic upgrade head`.
@@ -32,5 +38,5 @@
 
 - Файл `.github/workflows/ci.yml`: `push` в `main` и `pull_request`, изменения только в `README.md` пропускаются.
 - По умолчанию выключен: job идёт только при переменной репозитория `CI_ENABLED=true` (Settings, Secrets and variables, Actions, вкладка Variables).
-- Шаги: `uv sync --frozen`, копирование `infra/.env.example` в `infra/.env`, `ruff check`, `ruff format --check`, `pyright`, `pytest --cov=src -q`.
+- Шаги: `uv sync --frozen`, копирование `infra/.env.example` в `infra/.env`, `ruff check`, `ruff format --check`, `pyright`, `uv run pytest -q --cov=src --cov-report=term-missing`.
 - Postgres для тестов поднимается через Testcontainers на раннере, Redis не нужен; `concurrency` отменяет устаревшие запуски.

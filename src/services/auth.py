@@ -4,6 +4,7 @@ from fastapi_fullauth.fullauth import FullAuth
 
 from src.core.config import settings
 from src.core.db import session_maker
+from src.crud.users import UserCRUD
 from src.models.user import RefreshToken, Role, User, UserRole
 
 adapter = SQLAlchemyAdapter(
@@ -39,3 +40,4 @@ def _auth_config() -> FullAuthConfig:
 
 
 fullauth = FullAuth(adapter=adapter, config=_auth_config())
+users_crud = UserCRUD(adapter=adapter)
