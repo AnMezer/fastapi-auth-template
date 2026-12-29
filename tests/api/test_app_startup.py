@@ -208,6 +208,60 @@ async def test_lifespan_closes_health_redis(monkeypatch: pytest.MonkeyPatch) -> 
     fake_close.assert_awaited_once()
 
 
+async def test_lifespan_continues_closing_after_aclose_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ошибка fullauth.aclose не мешает закрыть Redis и пул БД."""
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    fake_fullauth = AsyncMock()
+    fake_fullauth.aclose.side_effect = RuntimeError('aclose failed')
+    fake_close_redis = AsyncMock()
+    fake_engine = AsyncMock()
+    monkeypatch.setattr(lifespan_module, 'fullauth', fake_fullauth)
+    monkeypatch.setattr(lifespan_module, 'close_redis', fake_close_redis)
+    monkeypatch.setattr(lifespan_module, 'async_engine', fake_engine)
+    configure_logging(level='INFO', output='console')
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    fake_close_redis.assert_awaited_once()
+    fake_engine.dispose.assert_awaited_once()
+    output = capsys.readouterr().out
+    assert 'shutdown.close_failed' in output
+    assert 'Traceback (most recent call last)' in output
+
+
+async def test_lifespan_logs_unused_services(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    isolated_lifespan: None,
+) -> None:
+    """При выключенных возможностях старт пишет единые уведомления."""
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+    monkeypatch.setattr(settings, 'allowed_origins', [])
+    monkeypatch.setattr(settings, 'create_superuser', False)
+    monkeypatch.setattr(settings, 'enable_docs', False)
+    monkeypatch.setattr(
+        settings, 'secret_key', 'custom-secret-key-at-least-32-chars-long'
+    )
+    configure_logging(level='INFO', output='console')
+
+    async with lifespan_module.lifespan(main.app):
+        pass
+
+    output = capsys.readouterr().out
+    assert 'app.started' in output
+    for message in (
+        'Сервис Redis не задействован',
+        'Сервис CORS не задействован',
+        'Сервис создания суперпользователя не задействован',
+        'Сервис документации API не задействован',
+    ):
+        assert message in output
+    assert output.count('config.service_unused') == 4
+
+
 async def test_lifespan_warns_on_demo_secret_key(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

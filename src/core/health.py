@@ -15,6 +15,22 @@ CHECK_TIMEOUT_SECONDS = 3.0
 _DB_CHECK_QUERY = text('SELECT 1')
 _redis_client: Redis | None = None
 _redis_url: str | None = None
+# Последний текст ошибки по каждой проверке: повтор пишется без трейсбэка.
+_last_errors: dict[str, str] = {}
+
+
+def _log_unavailable(key: str, event: str, message: str, exc: Exception) -> None:
+    """Пишет ошибку проверки: первый раз с трейсбэком, повтор кратко."""
+    signature = f'{type(exc).__name__}: {exc}'
+    if _last_errors.get(key) == signature:
+        logger.warning(message, extra={'event': event, 'service': key})
+        return
+    _last_errors[key] = signature
+    logger.error(
+        message,
+        extra={'event': event, 'service': key},
+        exc_info=exc,
+    )
 
 
 def _get_redis_client(redis_url: str) -> Redis:
@@ -45,11 +61,10 @@ async def check_database() -> bool:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
             async with async_engine.connect() as connection:
                 await connection.execute(_DB_CHECK_QUERY)
-    except Exception:
-        logger.exception(
-            'Проверка БД не прошла', extra={'event': 'health.db_unavailable'}
-        )
+    except Exception as exc:
+        _log_unavailable('db', 'health.db_unavailable', 'Проверка БД не прошла', exc)
         return False
+    _last_errors.pop('db', None)
     return True
 
 
@@ -57,14 +72,16 @@ async def check_redis() -> bool:
     """Проверяет Redis запросом PING с таймаутом; без REDIS_ENABLED — ok."""
     redis_url = settings.redis_url
     if redis_url is None:
+        _last_errors.pop('redis', None)
         return True
 
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
             await _get_redis_client(redis_url).ping()
-    except Exception:
-        logger.exception(
-            'Проверка Redis не прошла', extra={'event': 'health.redis_unavailable'}
+    except Exception as exc:
+        _log_unavailable(
+            'redis', 'health.redis_unavailable', 'Проверка Redis не прошла', exc
         )
         return False
+    _last_errors.pop('redis', None)
     return True
