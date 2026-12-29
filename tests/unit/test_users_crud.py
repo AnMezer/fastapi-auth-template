@@ -1,8 +1,10 @@
 from uuid import uuid4
 
+import pytest
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.exceptions.users import UserNotFoundError
 from src.services.auth import users_crud
 from tests.data.users import PRIMARY_USER, ROLE_ADMIN, SECOND_USER, SUPERUSER
 from tests.factories import UserFactory
@@ -49,6 +51,12 @@ async def test_update_changes_fields(
     stored = await users_crud.get(user.id)
     assert stored is not None
     assert stored.email == 'updated@example.com'
+
+
+async def test_update_missing_user_raises_not_found(adapter: SQLAlchemyAdapter) -> None:
+    """Обновление исчезнувшего пользователя переводит ошибку адаптера в 404."""
+    with pytest.raises(UserNotFoundError):
+        await users_crud.update(uuid4(), {'is_active': False})
 
 
 async def test_delete_removes_user(

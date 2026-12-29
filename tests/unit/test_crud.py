@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from uuid import UUID, uuid4
 
@@ -96,7 +97,7 @@ async def test_create_get_update_delete_cycle(
     assert item.title == 'Первый'
     assert item.is_active is True
 
-    found = await crud.get(db_session, item.id)
+    found = await crud.get(db_session, item.id, for_update=False)
     assert found is not None
     assert found.title == 'Первый'
 
@@ -105,7 +106,7 @@ async def test_create_get_update_delete_cycle(
     assert updated.description == 'новое'
 
     await crud.delete(db_session, updated)
-    assert await crud.get(db_session, item.id) is None
+    assert await crud.get(db_session, item.id, for_update=False) is None
 
 
 async def test_commit_false_keeps_transaction_open(
@@ -118,12 +119,12 @@ async def test_commit_false_keeps_transaction_open(
     assert item.id is not None
 
     async with session_maker() as other_session:
-        assert await crud.get(other_session, item.id) is None
+        assert await crud.get(other_session, item.id, for_update=False) is None
 
     await db_session.commit()
 
     async with session_maker() as other_session:
-        assert await crud.get(other_session, item.id) is not None
+        assert await crud.get(other_session, item.id, for_update=False) is not None
 
 
 async def test_get_all_filters_and_pagination(
@@ -157,7 +158,49 @@ async def test_get_missing_id_returns_none(db_session: AsyncSession) -> None:
     """get по несуществующему id возвращает None."""
     crud = _ItemCRUD()
 
-    assert await crud.get(db_session, uuid4()) is None
+    assert await crud.get(db_session, uuid4(), for_update=False) is None
+
+
+async def test_get_for_update_returns_object(db_session: AsyncSession) -> None:
+    """get с for_update=True возвращает объект и не ломается на SQLite."""
+    crud = _ItemCRUD()
+    item = await crud.create(db_session, _ItemCreate(title='Блокировка'))
+
+    found = await crud.get(db_session, item.id, for_update=True)
+
+    assert found is not None
+    assert found.id == item.id
+
+
+async def test_get_for_update_locks_row_on_postgres(
+    db_session: AsyncSession,
+    session_maker: async_sessionmaker[AsyncSession],
+    engine: AsyncEngine,
+) -> None:
+    """for_update=True держит блокировку строки до commit на PostgreSQL."""
+    if engine.dialect.name != 'postgresql':
+        pytest.skip('FOR UPDATE проверяется только на PostgreSQL')
+    crud = _ItemCRUD()
+    item = await crud.create(db_session, _ItemCreate(title='Блокировка'))
+    locked = await crud.get(db_session, item.id, for_update=True)
+    assert locked is not None
+
+    async def _update_in_other_session() -> None:
+        """Обновляет строку из второй сессии после снятия блокировки."""
+        async with session_maker() as other:
+            obj = await crud.get(other, item.id, for_update=True)
+            assert obj is not None
+            await crud.update(other, obj, _ItemUpdate(description='после блокировки'))
+
+    task = asyncio.create_task(_update_in_other_session())
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    await db_session.commit()
+    await asyncio.wait_for(task, timeout=5)
+    async with session_maker() as verify_session:
+        stored = await crud.get(verify_session, item.id, for_update=False)
+    assert stored is not None
+    assert stored.description == 'после блокировки'
 
 
 async def test_load_options_preloads_relation(
@@ -169,13 +212,15 @@ async def test_load_options_preloads_relation(
     await db_session.commit()
 
     async with session_maker() as plain_session:
-        plain = await _ItemCRUD().get(plain_session, created.id)
+        plain = await _ItemCRUD().get(plain_session, created.id, for_update=False)
         assert plain is not None
         with pytest.raises(InvalidRequestError, match="lazy='raise'"):
             _ = plain.notes
 
     async with session_maker() as loaded_session:
-        loaded = await _ItemWithNotesCRUD().get(loaded_session, created.id)
+        loaded = await _ItemWithNotesCRUD().get(
+            loaded_session, created.id, for_update=False
+        )
         assert loaded is not None
         assert [note.body for note in loaded.notes] == ['заметка']
 
