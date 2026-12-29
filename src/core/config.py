@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 from urllib.parse import quote, urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Пути считаются от корня репозитория: запуск не из корня не ломает настройки и БД.
@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     secret_key: str
     jwt_issuer: str
     jwt_audience: str
+    # Сроки токенов и политика паролей (передаются в FullAuthConfig)
+    access_token_expire_minutes: int = Field(default=30, ge=1)
+    refresh_token_expire_days: int = Field(default=30, ge=1)
+    jwt_leeway_seconds: int = Field(default=30, ge=0)
+    password_min_length: int = Field(default=8, ge=1)
 
     # Настройки логирования
     log_level: Literal['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] = 'INFO'

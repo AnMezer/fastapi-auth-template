@@ -214,6 +214,10 @@ def test_settings_defaults_snapshot() -> None:
         'log_file': config.log_file,
         'log_max_bytes': config.log_max_bytes,
         'log_backup_count': config.log_backup_count,
+        'access_token_expire_minutes': config.access_token_expire_minutes,
+        'refresh_token_expire_days': config.refresh_token_expire_days,
+        'jwt_leeway_seconds': config.jwt_leeway_seconds,
+        'password_min_length': config.password_min_length,
     } == {
         'create_superuser': False,
         'enable_docs': True,
@@ -228,6 +232,10 @@ def test_settings_defaults_snapshot() -> None:
         'log_file': Path('logs/app.log'),
         'log_max_bytes': 10 * 1024 * 1024,
         'log_backup_count': 5,
+        'access_token_expire_minutes': 30,
+        'refresh_token_expire_days': 30,
+        'jwt_leeway_seconds': 30,
+        'password_min_length': 8,
     }
 
 
@@ -332,6 +340,68 @@ def test_auth_config_passes_jwt_claims(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.JWT_AUDIENCE == 'my-audience'
 
 
+def test_token_settings_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Сроки токенов, leeway и минимальная длина пароля читаются из env."""
+    monkeypatch.setenv('ACCESS_TOKEN_EXPIRE_MINUTES', '12')
+    monkeypatch.setenv('REFRESH_TOKEN_EXPIRE_DAYS', '7')
+    monkeypatch.setenv('JWT_LEEWAY_SECONDS', '5')
+    monkeypatch.setenv('PASSWORD_MIN_LENGTH', '12')
+
+    config = _build(db_backend='sqlite')
+
+    assert config.access_token_expire_minutes == 12
+    assert config.refresh_token_expire_days == 7
+    assert config.jwt_leeway_seconds == 5
+    assert config.password_min_length == 12
+
+
+@pytest.mark.parametrize(
+    ('env_name', 'value'),
+    (
+        ('ACCESS_TOKEN_EXPIRE_MINUTES', '0'),
+        ('REFRESH_TOKEN_EXPIRE_DAYS', '0'),
+        ('JWT_LEEWAY_SECONDS', '-1'),
+        ('PASSWORD_MIN_LENGTH', '0'),
+    ),
+    ids=('access', 'refresh', 'leeway', 'password'),
+)
+def test_token_settings_reject_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, env_name: str, value: str
+) -> None:
+    """Нулевые сроки и отрицательные значения отклоняются валидацией."""
+    monkeypatch.setenv(env_name, value)
+
+    with pytest.raises(ValidationError, match=env_name.lower()):
+        _build(db_backend='sqlite')
+
+
+def test_jwt_leeway_zero_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JWT_LEEWAY_SECONDS=0 допустим: проверка без временного допуска."""
+    monkeypatch.setenv('JWT_LEEWAY_SECONDS', '0')
+
+    assert _build(db_backend='sqlite').jwt_leeway_seconds == 0
+
+
+@pytest.mark.parametrize('redis_enabled', (False, True), ids=('memory', 'redis'))
+def test_auth_config_passes_token_settings(
+    monkeypatch: pytest.MonkeyPatch, redis_enabled: bool
+) -> None:
+    """Сроки токенов, leeway и минимальная длина пароля попадают в FullAuthConfig."""
+    monkeypatch.setattr(settings, 'redis_enabled', redis_enabled)
+    monkeypatch.setattr(settings, 'redis_password', 'secret')
+    monkeypatch.setattr(settings, 'access_token_expire_minutes', 5)
+    monkeypatch.setattr(settings, 'refresh_token_expire_days', 7)
+    monkeypatch.setattr(settings, 'jwt_leeway_seconds', 10)
+    monkeypatch.setattr(settings, 'password_min_length', 12)
+
+    config = auth_service._auth_config()
+
+    assert config.ACCESS_TOKEN_EXPIRE_MINUTES == 5
+    assert config.REFRESH_TOKEN_EXPIRE_DAYS == 7
+    assert config.JWT_LEEWAY_SECONDS == 10
+    assert config.PASSWORD_MIN_LENGTH == 12
+
+
 def test_real_auth_config_matches_settings() -> None:
     """Реальный конфиг FullAuth в приложении совпадает с текущими Settings."""
     config = auth_service.fullauth.config
@@ -343,6 +413,10 @@ def test_real_auth_config_matches_settings() -> None:
     lockout = config.LOCKOUT_BACKEND
     rate_limit = config.RATE_LIMIT_BACKEND
     redis_url = config.REDIS_URL
+    access_expire = config.ACCESS_TOKEN_EXPIRE_MINUTES
+    refresh_expire = config.REFRESH_TOKEN_EXPIRE_DAYS
+    leeway = config.JWT_LEEWAY_SECONDS
+    password_min = config.PASSWORD_MIN_LENGTH
 
     assert issuer == settings.jwt_issuer
     assert audience == settings.jwt_audience
@@ -350,3 +424,7 @@ def test_real_auth_config_matches_settings() -> None:
     assert lockout == expected_backend
     assert rate_limit == expected_backend
     assert redis_url == settings.redis_url
+    assert access_expire == settings.access_token_expire_minutes
+    assert refresh_expire == settings.refresh_token_expire_days
+    assert leeway == settings.jwt_leeway_seconds
+    assert password_min == settings.password_min_length

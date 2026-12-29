@@ -16,21 +16,25 @@ adapter = SQLAlchemyAdapter(
 
 
 def _auth_config() -> FullAuthConfig:
-    """Собирает конфиг FullAuth: JWT issuer/audience и redis-бэкенды."""
-    if not settings.redis_enabled:
-        return FullAuthConfig(
-            SECRET_KEY=settings.secret_key,
-            JWT_ISSUER=settings.jwt_issuer,
-            JWT_AUDIENCE=settings.jwt_audience,
-        )
-    return FullAuthConfig(
+    """Собирает конфиг FullAuth: JWT, сроки токенов, пароли и redis-бэкенды."""
+    config = FullAuthConfig(
         SECRET_KEY=settings.secret_key,
         JWT_ISSUER=settings.jwt_issuer,
         JWT_AUDIENCE=settings.jwt_audience,
-        REDIS_URL=settings.redis_url,
-        BLACKLIST_BACKEND='redis',
-        LOCKOUT_BACKEND='redis',
-        RATE_LIMIT_BACKEND='redis',
+        ACCESS_TOKEN_EXPIRE_MINUTES=settings.access_token_expire_minutes,
+        REFRESH_TOKEN_EXPIRE_DAYS=settings.refresh_token_expire_days,
+        JWT_LEEWAY_SECONDS=settings.jwt_leeway_seconds,
+        PASSWORD_MIN_LENGTH=settings.password_min_length,
+    )
+    if not settings.redis_enabled:
+        return config
+    return config.model_copy(
+        update={
+            'REDIS_URL': settings.redis_url,
+            'BLACKLIST_BACKEND': 'redis',
+            'LOCKOUT_BACKEND': 'redis',
+            'RATE_LIMIT_BACKEND': 'redis',
+        }
     )
 
 
