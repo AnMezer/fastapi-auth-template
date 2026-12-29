@@ -55,10 +55,11 @@ uv run python -c "import asyncio; from src.services.users import set_superuser; 
 
 ## Шаг 4. Профиль и пароль
 
-- `GET /api/v1/users/me` - свой профиль; `PATCH` и `DELETE /api/v1/users/me` не поддерживаются: `me` не UUID, ответ 422; `PUT /api/v1/users/me` - 405.
+- `GET /api/v1/users/me` - свой профиль; `PATCH` и `DELETE /api/v1/users/me` не поддерживаются: без токена 401, не суперпользователю 403, суперпользователю 422 (`me` не UUID); `PUT /api/v1/users/me` - 405.
 - `POST /api/v1/users/me/change-password` - смена пароля (`current_password`, `new_password`): 200 и старые сессии завершаются, 400 при неверном текущем, 422 при невалидном новом.
 - Суперпользователь не может снять `is_active` с собственного аккаунта: `PATCH /api/v1/users/{свой_id}` с `is_active=false` даёт 400.
 - `GET /api/v1/users/{user_id}` для чужого профиля обычному пользователю отдаёт `UserPublicRead` только с `id`; схема демонстрационная, под задачу её можно сузить или заменить.
+- Сообщения собственных ошибок на русском; ответы 401/403/429 от `fastapi_fullauth` приходят на английском, это ожидаемо.
 
 ## Шаг 5. Проверки
 
@@ -68,6 +69,7 @@ uv run python -c "import asyncio; from src.services.users import set_superuser; 
 
 - Ручка: создай router в `src/api/endpoints/` и подключи его в `main_router` (`src/api/endpoints/__init__.py`).
 - Сущность: модель от `Base` (`src/core/base_model.py`) в `src/models/`, экспорт модели в `src/models/__init__.py` (иначе Alembic её не увидит), схемы в `src/schemas/`, CRUD от `CRUDBase` (`src/crud/base.py`), затем `uv run alembic revision --autogenerate -m "..."`.
+- При изменении своей сущности бери объект через `CRUDBase.get(..., for_update=True)` в той же сессии; `update` и `delete` отдельную блокировку не берут.
 - Тесты: happy path и ошибка; для нового функционала API - два набора: HTTP-контракт и проверка сохранения напрямую в БД, плюс невалидные входы по умолчанию (NaN/null/пустые/нестроковые/лишние поля/битый JSON) с 4xx и без побочных эффектов.
 
 ## Структура

@@ -5,7 +5,7 @@
 - `uv run pytest` - весь набор; в режиме `postgres` Testcontainers сам поднимает Postgres в Docker.
 - `DB_BACKEND=sqlite uv run pytest` - то же без Docker (база во временной папке).
 - `uv run pytest -q --cov=src --cov-report=term-missing` - прогон с покрытием; порог в `[tool.coverage.report] fail_under = 80`, фактическое покрытие около 99%.
-- Redis тестам не нужен: blacklist, lockout и rate limit подменяются in-memory, таблицы `fullauth_*` чистятся перед каждым тестом.
+- Redis тестам не нужен: blacklist подменяется in-memory, базовая фикстура `fullauth` отключает rate limiter и lockout; реальная проводка лимитов проверяется в `tests/api/test_rate_limit_lockout.py`, таблицы `fullauth_*` чистятся перед каждым тестом.
 - `tests/unit/` - прямые тесты внутренностей, `tests/api/` - HTTP-тесты через ASGI.
 - По умолчанию тесты ручек и работы с БД проверяют невалидные входы (NaN/Infinity, null, пустые строки, нестроковые типы, лишние и слишком длинные значения, битый JSON) и отсутствие побочных эффектов; новый функционал API покрывается через HTTP и проверкой сохранения напрямую в БД.
 
@@ -25,6 +25,7 @@
 
 - Запуск сервисов из профилей: `docker compose -f infra/docker-compose.yml up -d`.
 - Остановка: `docker compose -f infra/docker-compose.yml down`; команда `down -v` удаляет тома `pgdata` и `redisdata` вместе с локальными данными, не используйте ее.
+- Порты БД и Redis проброшены только на `127.0.0.1`; для доступа с других машин меняйте `infra/docker-compose.yml` осознанно.
 
 ## Миграции
 
