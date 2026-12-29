@@ -44,7 +44,7 @@ async def _login(fullauth: FullAuth, identifier: str, password: str) -> TokenPai
         login_field=fullauth.config.LOGIN_FIELD,
         lockout=fullauth.lockout,
         hash_algorithm=fullauth.config.PASSWORD_HASH_ALGORITHM,
-        prevent_timing_attacks=False,
+        prevent_timing_attacks=fullauth.config.PREVENT_LOGIN_TIMING_ATTACKS,
     )
 
 

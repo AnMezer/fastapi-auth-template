@@ -1,10 +1,11 @@
+from typing import ClassVar
+
 import pytest
 from httpx import AsyncClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.api.endpoints import system
 from src.core import health
 from src.core.config import settings
 from src.core.logging import configure_logging
@@ -28,10 +29,14 @@ class _FakeRedis:
     """Клиент Redis-заглушка."""
 
     fail: bool = False
+    last_url: ClassVar[str | None] = None
+    last_kwargs: ClassVar[dict[str, object]] = {}
 
     @classmethod
     def from_url(cls, url: str, **kwargs: object) -> '_FakeRedis':
-        """Возвращает заглушку вместо реального клиента."""
+        """Возвращает заглушку и запоминает url и таймауты."""
+        cls.last_url = url
+        cls.last_kwargs = kwargs
         return cls()
 
     async def __aenter__(self) -> '_FakeRedis':
@@ -52,6 +57,15 @@ class _FailingRedis(_FakeRedis):
     """Клиент-заглушка: PING падает как при недоступном Redis."""
 
     fail = True
+
+
+class _ForbiddenRedis:
+    """Заглушка Redis: создание клиента при выключенном Redis - ошибка теста."""
+
+    @classmethod
+    def from_url(cls, url: str, **kwargs: object) -> object:
+        """Падает, если health-check пытается создать клиент Redis."""
+        raise AssertionError('Redis client must not be created')
 
 
 async def test_health_ok_when_db_available(
@@ -91,7 +105,7 @@ async def test_health_returns_503_when_db_unavailable(
 async def test_health_ok_when_redis_available(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """REDIS_ENABLED=True и PING отвечает: 200 и статус ok."""
+    """REDIS_ENABLED=True и PING отвечает: 200, клиент получает URL и таймауты."""
     monkeypatch.setattr(settings, 'redis_enabled', True)
     monkeypatch.setattr(settings, 'redis_password', 'secret')
     monkeypatch.setattr(health, 'Redis', _FakeRedis)
@@ -100,6 +114,11 @@ async def test_health_ok_when_redis_available(
 
     assert response.status_code == 200
     assert response.json() == {'status': 'ok'}
+    assert _FakeRedis.last_url == settings.redis_url
+    assert _FakeRedis.last_kwargs == {
+        'socket_connect_timeout': health.CHECK_TIMEOUT_SECONDS,
+        'socket_timeout': health.CHECK_TIMEOUT_SECONDS,
+    }
 
 
 async def test_health_returns_503_when_redis_unavailable(
@@ -129,12 +148,7 @@ async def test_health_skips_redis_when_disabled(
 ) -> None:
     """REDIS_ENABLED=False: health-check к Redis не обращается."""
     monkeypatch.setattr(settings, 'redis_enabled', False)
-
-    async def _forbidden_check() -> bool:
-        """Redis-проверка не должна вызываться при выключенном Redis."""
-        raise AssertionError('Redis check called')
-
-    monkeypatch.setattr(system, 'check_redis', _forbidden_check)
+    monkeypatch.setattr(health, 'Redis', _ForbiddenRedis)
 
     response = await client.get('/health')
 

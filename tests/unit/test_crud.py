@@ -140,11 +140,14 @@ async def test_get_all_filters_and_pagination(
     active = await crud.get_all(db_session, filters={'is_active': True})
     assert {item.title for item in active} == {'item-0', 'item-2', 'item-4'}
 
-    page = await crud.get_all(db_session, limit=2, offset=1)
-    assert len(page) == 2
-
     all_items = await crud.get_all(db_session)
+    page = await crud.get_all(db_session, limit=2, offset=1)
+    all_titles = [item.title for item in all_items]
+    page_titles = [item.title for item in page]
+
     assert len(all_items) == 5
+    assert len(page_titles) == 2
+    assert page_titles == all_titles[1:3]
 
     with pytest.raises(ValueError, match='неизвестное поле'):
         await crud.get_all(db_session, filters={'missing': 1})

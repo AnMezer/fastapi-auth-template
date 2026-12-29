@@ -97,14 +97,15 @@ def test_context_is_reset_after_block(
     assert outside['fields'] == ''
 
 
+@pytest.mark.parametrize('user_id', (None, ''), ids=repr)
 def test_none_and_empty_user_id_keep_system_source(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], user_id: str | None
 ) -> None:
     """user_id=None или пустая строка — пользователь неизвестен, source=system."""
     configure_logging(level='INFO', output='console')
     logger = get_logger('tests.empty')
 
-    with log_context(user_id=None):
+    with log_context(user_id=user_id):
         logger.info('No user', extra={'event': 'demo.no_user'})
 
     parsed = _parse_line(capsys.readouterr().out)
@@ -232,11 +233,18 @@ def test_formatter_colorizes_level_and_source() -> None:
 
 
 def test_uvicorn_loggers_propagate_to_root() -> None:
-    """Логгеры uvicorn перенаправляются в корневой логгер (единый формат)."""
+    """Логгеры uvicorn сводятся в корневой логгер: свои handler'ы снимаются."""
+    own_handlers = []
+    for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access'):
+        handler = logging.NullHandler()
+        logging.getLogger(name).addHandler(handler)
+        own_handlers.append((name, handler))
+
     configure_logging(level='INFO', output='console')
 
-    for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access'):
+    for name, handler in own_handlers:
         uvicorn_logger = logging.getLogger(name)
+        assert handler not in uvicorn_logger.handlers
         assert uvicorn_logger.handlers == []
         assert uvicorn_logger.propagate is True
 

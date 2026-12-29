@@ -24,8 +24,12 @@ from src.core import db as db_module
 from src.core.base_model import PreBase
 from src.core.config import settings
 from src.core.db import enable_sqlite_foreign_keys
+from src.core.logging import configure_logging
 from src.services import auth as auth_service
 from tests.factories import UserFactory, build_user_factory
+
+# Тесты пишут логи только в консоль, а не в боевой logs/app.log из infra/.env.
+configure_logging(output='console')
 
 # Образ Postgres читается из infra/docker-compose.yml, чтобы версии не разъезжались.
 COMPOSE_FILE = Path(__file__).resolve().parents[1] / 'infra' / 'docker-compose.yml'

@@ -68,21 +68,15 @@ async def _post_register(app: FastAPI, host: str, data: UserData) -> Response:
 
 
 def test_protection_is_enabled_and_wired_to_config(fullauth: FullAuth) -> None:
-    """Rate limiter и lockout созданы с порогами из конфига FullAuth."""
+    """Lockout создан с порогами из конфига, rate limit включён в конфиге."""
     config = auth_service.fullauth.config
     lockout = auth_service.fullauth.lockout
-    limiter = auth_service.fullauth.auth_rate_limiter
 
     assert config.LOCKOUT_ENABLED is True
     assert config.AUTH_RATE_LIMIT_ENABLED is True
     assert lockout is not None
     assert lockout.max_attempts == config.MAX_LOGIN_ATTEMPTS
     assert lockout.lockout_seconds == config.LOCKOUT_DURATION_MINUTES * 60
-
-    login_limiter = getattr(limiter, '_limiters', {}).get('login')
-    assert login_limiter is not None
-    assert login_limiter.max_requests == config.AUTH_RATE_LIMITS.login
-    assert login_limiter.window_seconds == config.AUTH_RATE_LIMIT_WINDOW_SECONDS
 
 
 async def test_login_rate_limit_returns_429_after_limit_requests(

@@ -40,7 +40,11 @@ async def test_register_accepts_new_user_and_hides_existence(
     )
 
     assert response.status_code == 202
-    assert 'detail' in response.json()
+    assert response.json() == {
+        'detail': (
+            "If this email isn't already registered, the account has been created."
+        )
+    }
 
     stored = await adapter.get_user_by_email(PRIMARY_USER.email)
     assert stored is not None

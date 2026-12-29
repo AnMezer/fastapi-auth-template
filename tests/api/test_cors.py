@@ -39,6 +39,21 @@ async def test_allowed_origin_gets_cors_headers(
     assert response.headers['access-control-allow-credentials'] == 'true'
 
 
+async def test_allowed_origin_gets_cors_headers_on_success(
+    monkeypatch: pytest.MonkeyPatch, fullauth: FullAuth
+) -> None:
+    """Успешный ответ с разрешённого origin тоже получает CORS-заголовки."""
+    monkeypatch.setattr(settings, 'enable_docs', True)
+    app = _app_with_origins(monkeypatch, [ALLOWED_ORIGIN])
+
+    async with _client_for(app) as client:
+        response = await client.get('/openapi.json', headers={'Origin': ALLOWED_ORIGIN})
+
+    assert response.status_code == 200
+    assert response.headers['access-control-allow-origin'] == ALLOWED_ORIGIN
+    assert response.headers['access-control-allow-credentials'] == 'true'
+
+
 async def test_preflight_for_allowed_origin(
     monkeypatch: pytest.MonkeyPatch, fullauth: FullAuth
 ) -> None:

@@ -196,35 +196,39 @@ def test_auth_config_keeps_memory_backends(monkeypatch: pytest.MonkeyPatch) -> N
     assert config.RATE_LIMIT_BACKEND == 'memory'
 
 
-def test_db_pool_defaults() -> None:
-    """Дефолты пула: size 5, overflow 10, recycle 1800с, timeout 30с."""
+def test_settings_defaults_snapshot() -> None:
+    """Дефолты настроек зафиксированы одним снимком."""
     config = _build(db_backend='sqlite')
 
-    assert config.db_pool_size == 5
-    assert config.db_max_overflow == 10
-    assert config.db_pool_recycle == 1800
-    assert config.db_pool_timeout == 30
-
-
-def test_logging_defaults() -> None:
-    """Дефолты логирования: INFO, both, logs/app.log, 10 МБ, 5 файлов."""
-    config = _build(db_backend='sqlite')
-
-    assert config.log_level == 'INFO'
-    assert config.log_output == 'both'
-    assert config.log_file == Path('logs/app.log')
-    assert config.log_max_bytes == 10 * 1024 * 1024
-    assert config.log_backup_count == 5
-
-
-def test_enable_docs_default_is_true() -> None:
-    """ENABLE_DOCS по умолчанию включён."""
-    assert _build(db_backend='sqlite').enable_docs is True
-
-
-def test_allowed_origins_default_is_empty() -> None:
-    """ALLOWED_ORIGINS по умолчанию пуст: CORS выключен."""
-    assert _build(db_backend='sqlite').allowed_origins == []
+    assert {
+        'create_superuser': config.create_superuser,
+        'enable_docs': config.enable_docs,
+        'api_prefix': config.api_prefix,
+        'allowed_origins': config.allowed_origins,
+        'db_pool_size': config.db_pool_size,
+        'db_max_overflow': config.db_max_overflow,
+        'db_pool_recycle': config.db_pool_recycle,
+        'db_pool_timeout': config.db_pool_timeout,
+        'log_level': config.log_level,
+        'log_output': config.log_output,
+        'log_file': config.log_file,
+        'log_max_bytes': config.log_max_bytes,
+        'log_backup_count': config.log_backup_count,
+    } == {
+        'create_superuser': False,
+        'enable_docs': True,
+        'api_prefix': '/api/v1',
+        'allowed_origins': [],
+        'db_pool_size': 5,
+        'db_max_overflow': 10,
+        'db_pool_recycle': 1800,
+        'db_pool_timeout': 30,
+        'log_level': 'INFO',
+        'log_output': 'both',
+        'log_file': Path('logs/app.log'),
+        'log_max_bytes': 10 * 1024 * 1024,
+        'log_backup_count': 5,
+    }
 
 
 def test_allowed_origins_from_csv_env(monkeypatch: pytest.MonkeyPatch) -> None:
