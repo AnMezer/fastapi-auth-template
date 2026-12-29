@@ -14,6 +14,7 @@ from fastapi_fullauth.exceptions import (
     UserAlreadyExistsError,
 )
 from fastapi_fullauth.exceptions import UserNotFoundError as FullAuthUserNotFoundError
+from redis.exceptions import RedisError
 from sqlalchemy.exc import (
     IntegrityError,
     InterfaceError,
@@ -132,6 +133,18 @@ async def db_unavailable_handler(
     )
 
 
+async def redis_unavailable_handler(request: Request, exc: RedisError) -> JSONResponse:
+    """Redis недоступен (ошибка или таймаут) -> 503: клиенту без деталей."""
+    logger.error(
+        'Redis недоступен',
+        extra={'event': 'redis.unavailable', **_request_fields(request)},
+        exc_info=exc,
+    )
+    return _error_response(
+        APIError(status.HTTP_503_SERVICE_UNAVAILABLE, _UNAVAILABLE_MESSAGE)
+    )
+
+
 async def sqlalchemy_error_handler(
     request: Request, exc: SQLAlchemyError
 ) -> JSONResponse:
@@ -193,6 +206,10 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         SQLAlchemyError,
         sqlalchemy_error_handler,  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        RedisError,
+        redis_unavailable_handler,  # type: ignore[arg-type]
     )
     app.add_exception_handler(
         FullAuthError,
