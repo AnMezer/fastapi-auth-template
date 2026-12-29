@@ -3,15 +3,19 @@
 import asyncio
 
 import pytest
+from fastapi import FastAPI
 from fastapi_fullauth.adapters import SQLAlchemyAdapter
 from fastapi_fullauth.core.crypto import averify_password
 from fastapi_fullauth.exceptions import TokenError
+from fastapi_fullauth.fullauth import FullAuth
 from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import settings
 from src.core.logging import configure_logging
 from src.models.user import User
+from src.services import auth as auth_service
 from src.services.auth import fullauth
 from tests.data.users import (
     INVALID_EMAILS,
@@ -118,6 +122,43 @@ async def test_login_returns_tokens_and_user(
         body['access_token'], expected_type='access'
     )
     assert payload.sub == str(user.id)
+
+
+async def test_api_uses_configured_token_expiry_and_password_policy(
+    client: AsyncClient,
+    app: FastAPI,
+    adapter: SQLAlchemyAdapter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Срок access-токена и минимальная длина пароля берутся из Settings."""
+    monkeypatch.setattr(settings, 'redis_enabled', False)
+    monkeypatch.setattr(settings, 'access_token_expire_minutes', 5)
+    monkeypatch.setattr(settings, 'password_min_length', 12)
+    fresh = FullAuth(adapter=adapter, config=auth_service._auth_config())
+    original = app.state.fullauth
+    app.state.fullauth = fresh
+    email = 'configured.policy@example.com'
+    try:
+        too_short = await client.post(
+            f'{AUTH_PREFIX}/register',
+            json={'email': email, 'password': 'ElevenChars'},
+        )
+        registered = await client.post(
+            f'{AUTH_PREFIX}/register',
+            json={'email': email, 'password': 'ExactTwelve!'},
+        )
+        login = await client.post(
+            f'{AUTH_PREFIX}/login',
+            json={'email': email, 'password': 'ExactTwelve!'},
+        )
+    finally:
+        app.state.fullauth = original
+
+    assert too_short.status_code == 422
+    assert 'at least 12 characters' in too_short.text
+    assert registered.status_code == 202
+    assert login.status_code == 200
+    assert login.json()['expires_in'] == 5 * 60
 
 
 async def test_login_wrong_password_returns_401(
